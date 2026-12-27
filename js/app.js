@@ -28,7 +28,7 @@ function commit(promise, ok) {
   promise.then(() => { clearTimeout(slow); toast(ok); }, e => {
     clearTimeout(slow);
     console.error(e);
-    toast(e.code === 'permission-denied' ? '保存できませんでした。このアカウントには登録の権限がありません' : '保存できませんでした。もう一度お試しください');
+    toast(e.code === 'permission-denied' ? '保存できませんでした。Googleでログインしているか確認してください' : '保存できませんでした。もう一度お試しください');
   });
 }
 const save = (patch, ok = '保存しました') => commit(store.update(S.tid, patch), ok);
@@ -170,7 +170,7 @@ function render() {
   document.title = T ? `${T.name}｜${APP}` : APP;
   $('head').innerHTML = `${store?.mode === 'demo' ? '<p class="notice">お試しモード：入力した内容はこの端末だけに保存され、ほかの人には見えません。</p>' : ''}
     ${S.sync.pending ? '<p class="notice">まだ送信されていない変更があります。</p>' : ''}
-    <div class="head-in"><div class="brand"><a href="#">${S.tid ? '← 大会一覧' : 'リフレSC'}</a>${store?.mode === 'firebase' ? `<button data-act="${user ? 'logout' : 'login'}">${user ? 'ログアウト' : '管理者ログイン'}</button>` : ''}</div>
+    <div class="head-in"><div class="brand"><a href="#">${S.tid ? '← 大会一覧' : 'リフレSC'}</a>${store?.mode === 'firebase' ? `<button data-act="${user ? 'logout' : 'login'}">${user ? 'ログアウト' : 'Googleでログイン'}</button>` : ''}</div>
     <h1>${esc(S.tid ? T?.name || '大会' : APP)}</h1><p class="meta">${esc(S.tid ? T ? meta(T) : '' : 'リーグ戦・トーナメント戦の日程と結果')}</p></div>`;
   $('tabs').innerHTML = T ? `<div data-keep="tabs">${TABS.map(([k, n]) => `<a href="#${esc(S.tid)}/${k}"${k === S.tab ? ' aria-current="page"' : ''}>${n}</a>`).join('')}</div>` : '';
   let body;
@@ -179,7 +179,7 @@ function render() {
   else if (S.T === undefined) body = '<p class="empty">読み込んでいます…</p>';
   else if (!T) body = '<p class="empty">この大会は見つかりませんでした。削除された可能性があります。</p>';
   else body = views[S.tab](T, L.resolver(T));
-  if (user && !admin) body = `<p class="notice">${esc(user.email)} には登録の権限がありません。結果の閲覧はできます。</p>` + body;
+  if (user && !admin) body = `<p class="notice">${esc(user.email)} では登録・編集ができません。Googleでログインし直してください。結果の閲覧はできます。</p>` + body;
   $('main').innerHTML = body;
   $('foot').innerHTML = T ? '<button class="link" data-act="share">この大会のURLをコピー</button>' : '';
   for (const e of document.querySelectorAll('[data-keep]')) e.scrollLeft = keep[e.dataset.keep] || 0;
@@ -487,7 +487,7 @@ try {
   store = await createStore();
   store.onAuth(a => {
     S.auth = a;
-    if (a.error) toast('管理者の確認ができませんでした。電波の状態を確認してください');
+    if (a.error) toast('ログイン状態を確認できませんでした。電波の状態を確認してください');
     render();
   });
   store.onIndex(i => { S.index = i; if (!S.tid) render(); }, fail);

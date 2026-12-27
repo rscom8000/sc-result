@@ -4,7 +4,7 @@
 順位（勝点、得点、失点、得失点差）、トーナメントの進出、最終順位は自動で計算されます。
 
 - 見る人: ログイン不要
-- 登録・編集・削除: 許可したGoogleアカウントだけ
+- 登録・編集・削除: Googleでログインした人なら誰でも
 
 設定前は「お試しモード」で動き、データは見ている端末の中だけに保存されます。
 
@@ -12,13 +12,13 @@
 
 1. [Firebaseコンソール](https://console.firebase.google.com/)でプロジェクトを作る（無料のSparkプラン）
 2. **Firestore** のデータベースを作る（場所は東京 `asia-northeast1`、本番モード）
-3. Firestoreの **ルール** に [`firestore.rules`](firestore.rules) の内容を貼り付け、`admin1@example.com` などを登録を許可するGoogleアカウントのアドレスに書き換えて公開する
+3. Firestoreの **ルール** に [`firestore.rules`](firestore.rules) の内容を貼り付けて公開する（Googleでログインし、メールアドレスが確認済みの人なら誰でも登録・編集・削除できます）
 4. **Authentication** の「ログイン方法」で **Google** を有効にする
 5. Authenticationの「設定」→「承認済みドメイン」に、公開先のドメイン（例 `ユーザー名.github.io`）を追加する
 6. プロジェクトの設定で **ウェブアプリ** を追加し、表示された設定値を [`js/firebase-config.js`](js/firebase-config.js) に書く
 
 `firebase-config.js` の値は、公開されることを前提にした識別子です。データは手順3のルールで守られます。
-管理者のメールアドレスは、このリポジトリには書かないでください。
+URLを知っていてGoogleでログインできる人なら誰でも結果を書き換えたり消したりできる点に注意してください。
 
 ## 使い方
 

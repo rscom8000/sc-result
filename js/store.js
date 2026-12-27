@@ -2,7 +2,7 @@
 //
 //   tournaments/{id}  大会1つ分のデータをまとめた1件（読み取り回数を減らすため）
 //   meta/index        大会一覧
-//   meta/admin        管理者だけが読める場所。読めるかどうかで管理者かを判定する
+//   meta/admin        Googleでログインした編集者だけが読める場所。読めるかどうかで編集できるかを判定する
 //
 // update の patch は { 'matches.m1.hs': 3, 'teams.t1': DEL } のような「場所: 値」の形
 
