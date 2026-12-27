@@ -168,10 +168,15 @@ function render() {
   const keep = Object.fromEntries([...document.querySelectorAll('[data-keep]')].map(e => [e.dataset.keep, e.scrollLeft]));
   const { user, admin } = S.auth;
   document.title = T ? `${T.name}｜${APP}` : APP;
-  $('head').innerHTML = `${store?.mode === 'demo' ? '<p class="notice">お試しモード：入力した内容はこの端末だけに保存され、ほかの人には見えません。</p>' : ''}
-    ${S.sync.pending ? '<p class="notice">まだ送信されていない変更があります。</p>' : ''}
-    <div class="head-in"><div class="brand"><a href="#">${S.tid ? '← 大会一覧' : 'リフレSC'}</a>${store?.mode === 'firebase' ? `<button data-act="${user ? 'logout' : 'login'}">${user ? 'ログアウト' : 'Googleでログイン'}</button>` : ''}</div>
-    <h1>${esc(S.tid ? T?.name || '大会' : APP)}</h1><p class="meta">${esc(S.tid ? T ? meta(T) : '' : 'リーグ戦・トーナメント戦の日程と結果')}</p></div>`;
+  const headEl = $('head');
+  headEl.className = S.tid ? '' : 'is-home';
+  const notices = `${store?.mode === 'demo' ? '<p class="notice">お試しモード：入力した内容はこの端末だけに保存され、ほかの人には見えません。</p>' : ''}${S.sync.pending ? '<p class="notice">まだ送信されていない変更があります。</p>' : ''}`;
+  const authBtn = store?.mode === 'firebase' ? `<button data-act="${user ? 'logout' : 'login'}">${user ? 'ログアウト' : 'Googleでログイン'}</button>` : '';
+  headEl.innerHTML = S.tid
+    ? `${notices}<div class="head-in"><div class="brand"><a href="#"><img class="brand-mark" src="logo.png" alt="" width="28" height="32"><span>← 大会一覧</span></a>${authBtn}</div>
+    <h1>${esc(T?.name || '大会')}</h1><p class="meta">${esc(T ? meta(T) : '')}</p></div>`
+    : `${notices}<div class="hero"><div class="head-in"><div class="brand"><a href="#">TEAM リフレSC</a>${authBtn}</div>
+    <div class="hero-body"><div class="hero-visual"><img class="hero-emblem" src="logo.png" alt="TOCHIGI re-F-re 2004 SOCCER CLUB エンブレム" width="112" height="126"></div><div class="hero-copy"><p class="motto">RISE TO THE CHALLENGE</p><h1>${esc(APP)}</h1><p class="meta">リーグ戦・トーナメント戦の日程と結果</p></div></div></div></div>`;
   $('tabs').innerHTML = T ? `<div data-keep="tabs">${TABS.map(([k, n]) => `<a href="#${esc(S.tid)}/${k}"${k === S.tab ? ' aria-current="page"' : ''}>${n}</a>`).join('')}</div>` : '';
   let body;
   if (S.error) body = `<p class="empty">${esc(S.error)}</p>`;
