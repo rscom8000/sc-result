@@ -306,6 +306,17 @@ export function canEditInMode(viewMode, admin) {
   return !viewMode && !!admin;
 }
 
+// 編集モードと閲覧モードを切り替えられるのは編集者だけ（閲覧モードでも、編集者なら編集モードへ戻れる）
+export function canSwitchMode(admin) {
+  return !!admin;
+}
+
+// 切り替えた先のハッシュ。同じカップ戦・同じタブのまま、モードだけを変える
+export function switchModeHash(hash) {
+  const { view, tid, tab } = parseRoute(hash);
+  return routeHash(!view, tid, tab) || '#';
+}
+
 // ---------- 順位別トーナメント ----------
 //
 // 順位別トーナメント（brackets[id].fmt === 'place'）は、試合ごとに

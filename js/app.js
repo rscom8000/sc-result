@@ -193,7 +193,10 @@ function render() {
   const headEl = $('head');
   headEl.className = S.tid ? '' : 'is-home';
   const notices = `${store?.mode === 'demo' && !viewMode ? '<p class="notice">お試しモード：入力した内容はこの端末だけに保存され、ほかの人には見えません。</p>' : ''}${S.sync.pending ? '<p class="notice">まだ送信されていない変更があります。</p>' : ''}`;
-  const modeBadge = `<span class="mode-badge">${viewMode ? '閲覧モード' : '編集モード'}</span>`;
+  // 編集者だけ、モードの表示を押して編集モードと閲覧モードを切り替えられる（同じカップ戦・同じタブのまま）
+  const modeBadge = L.canSwitchMode(S.auth.admin)
+    ? `<button type="button" class="mode-badge mode-switch" data-act="switch-mode" title="${viewMode ? '編集モードに切り替える' : '閲覧モードに切り替える'}" aria-label="${viewMode ? '閲覧モード。押すと編集モードに切り替えます' : '編集モード。押すと閲覧モードに切り替えます'}">${viewMode ? '閲覧モード' : '編集モード'}<span class="mode-switch-icon" aria-hidden="true">⇄</span></button>`
+    : `<span class="mode-badge">${viewMode ? '閲覧モード' : '編集モード'}</span>`;
   const authBtn = `<span class="brand-actions">${modeBadge}${!viewMode && store?.mode === 'firebase' ? `<button data-act="${user ? 'logout' : 'login'}">${user ? 'ログアウト' : 'Googleでログイン'}</button>` : ''}</span>`;
   headEl.innerHTML = S.tid
     ? `${notices}<div class="head-in"><div class="brand"><a href="${routeHash(viewMode) || '#'}"><img class="brand-mark" src="logo.png" alt="" width="28" height="32"><span>← カップ戦一覧</span></a>${authBtn}</div>
@@ -612,6 +615,10 @@ const actions = {
     // 共有するのは、公開向けの閲覧モードのURL
     const url = `${location.origin}${location.pathname}${routeHash(true, S.tid, S.tab)}`;
     try { await navigator.clipboard.writeText(url); toast('URLをコピーしました'); } catch { toast(url); }
+  },
+  'switch-mode'() {
+    if (!L.canSwitchMode(S.auth.admin)) return;
+    location.hash = L.switchModeHash(location.hash);
   },
   poster() {
     // ポスター作成は、ほかの編集操作と同じ条件（編集モードで、Googleログイン済みの編集者）だけ

@@ -225,8 +225,10 @@ dialog.poster-dlg { width: min(560px, calc(100vw - 24px)); }
 .poster-sizes button small { font-size: 12px; font-weight: 500; color: var(--sub); }
 .poster-sizes button[aria-pressed=true] { background: var(--navy); border-color: var(--navy); color: #fff; }
 .poster-sizes button[aria-pressed=true] small { color: #c7dcf5; }
-.poster-preview-wrap { background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; justify-content: center; align-items: center; min-height: 280px; }
-.poster-preview-wrap img { display: block; width: 100%; max-width: 340px; max-height: 52dvh; height: auto; object-fit: contain; border-radius: 4px; box-shadow: 0 4px 18px rgba(13, 24, 52, .22); background: #fff; }
+/* プレビューはダイアログの中身の横幅いっぱいに表示する（左右の余白・枠の内側余白なし） */
+.poster-preview-wrap { display: flex; justify-content: center; align-items: center; }
+.poster-preview-wrap:not(:has(img)) { min-height: 280px; background: var(--soft); border-radius: 10px; }
+.poster-preview-wrap img { display: block; width: 100%; height: auto; border-radius: 4px; box-shadow: 0 4px 18px rgba(13, 24, 52, .22); }
 .poster-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .poster-actions .btn { flex: 1 1 160px; }
 .poster-note { font-size: 12.5px; color: var(--sub); line-height: 1.5; }
@@ -316,3 +318,14 @@ fieldset.play textarea { resize: vertical; min-height: 72px; }
 .play-note .play-fmt { font-weight: 700; }
 .play-note .play-rules { white-space: pre-wrap; overflow-wrap: anywhere; }
 .head-row + .play-note, .place-note + .play-note { margin-top: -2px; }
+
+/* スマホ：ポスターのダイアログを画面幅いっぱいに近づけ、左右の余白を詰める */
+@media (max-width: 699px) {
+  dialog.poster-dlg { width: calc(100vw - 8px); max-width: calc(100vw - 8px); }
+  dialog.poster-dlg .poster-body { padding-left: 8px; padding-right: 8px; }
+}
+
+/* 編集者用：モード表示を押して編集モードと閲覧モードを切り替える */
+button.mode-switch { gap: 5px; min-height: 30px; cursor: pointer; font-family: inherit; }
+button.mode-switch:hover { background: rgba(255, 255, 255, .16); }
+.mode-switch-icon { font-size: 13px; line-height: 1; opacity: .9; }
