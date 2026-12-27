@@ -1,5 +1,6 @@
 import * as L from './logic.js';
 import { createStore, DEL } from './store.js';
+import { POSTER_SIZES, getPosterSize, posterFilename, printPageCss, loadImage, renderPosterCanvas } from './poster.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -7,7 +8,7 @@ const opt = (v, label, cur) => `<option value="${esc(v)}"${String(cur ?? '') ===
 const today = () => new Date().toLocaleDateString('sv-SE');
 const day = d => { const [y, m, n] = d.split('-').map(Number); return `${m}/${n}（${'日月火水木金土'[new Date(y, m - 1, n).getDay()]}）`; };
 const color = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#7a8a82';
-const APP = 'リフレSC戦績表 大会版';
+const APP = 'リフレSC戦績表';
 const TABS = [['games', '日程・結果'], ['league', '順位表'], ['cup', 'トーナメント'], ['final', '最終順位'], ['teams', 'チーム']];
 
 const S = { index: null, T: undefined, tid: null, tab: 'games', auth: { user: null, admin: false }, date: null, stage: '', team: '', view: 'list', sync: {}, error: '' };
@@ -35,6 +36,7 @@ const save = (patch, ok = '保存しました') => commit(store.update(S.tid, pa
 
 function openDialog(title, body, submitLabel, onSubmit, extra = '') {
   const d = $('dlg');
+  d.className = '';
   d.innerHTML = `<form method="dialog" novalidate><h2>${esc(title)}</h2>${body}<p class="err" role="alert"></p>
     <div class="foot">${extra}<button type="button" class="btn" data-close>閉じる</button><button class="btn main">${esc(submitLabel)}</button></div></form>`;
   const f = d.firstElementChild;
@@ -147,7 +149,7 @@ const views = {
     const block = (name, ts, g) => `<div class="head-row"><h2>${esc(name)}</h2>${admin && g ? `<button class="link" data-act="group" data-id="${esc(g)}">名前の変更・削除</button>` : ''}</div>
       ${ts.length ? `<ul class="teams">${ts.map(t => `<li><button data-act="${admin ? 'team' : 'team-games'}" data-id="${esc(t.id)}"><span class="kit" style="--c:${color(t.color)}"></span><span>${esc(t.name)}</span><span class="sub">${admin ? '編集' : '試合を見る'}</span></button></li>`).join('')}</ul>` : '<p class="sub">チームが登録されていません。</p>'}`;
     const rest = teams.filter(t => !T.groups?.[t.g]);
-    return (admin ? '<div class="bar"><button class="btn main" data-act="add-teams">チームを追加</button><button class="btn" data-act="group">グループを作る</button><button class="btn" data-act="cup-info">大会の設定</button></div>' : '')
+    return (admin ? '<div class="bar"><button class="btn main" data-act="add-teams">チームを追加</button><button class="btn" data-act="group">グループを作る</button><button class="btn" data-act="cup-info">カップ戦の設定</button></div>' : '')
       + groups.map(g => block(g.name, teams.filter(t => t.g === g.id), g.id)).join('')
       + (rest.length ? block('グループなし', rest) : '')
       + (teams.length || groups.length ? '' : '<p class="empty">まだチームがありません。</p>');
@@ -156,10 +158,10 @@ const views = {
 
 function home() {
   const cups = Object.entries(S.index || {}).sort((a, b) => (b[1].start || '').localeCompare(a[1].start || ''));
-  return `${S.auth.admin ? '<div class="bar"><button class="btn main" data-act="cup-info" data-id="new">大会を作る</button><button class="btn" data-act="sample">見本大会を追加</button></div>' : ''}
+  return `${S.auth.admin ? '<div class="bar"><button class="btn main" data-act="cup-info" data-id="new">カップ戦を追加</button></div>' : ''}
     ${S.index === null ? '<p class="empty">読み込んでいます…</p>' : cups.length
       ? `<ul class="cups">${cups.map(([id, c]) => `<li><a href="#${esc(id)}/games"><strong>${esc(c.name)}</strong><span class="sub">${esc(meta(c))}</span></a></li>`).join('')}</ul>`
-      : '<p class="empty">まだ大会がありません。</p>'}`;
+      : '<p class="empty">まだカップ戦がありません。</p>'}`;
 }
 const meta = c => [c.start && day(c.start) + (c.end && c.end !== c.start ? `〜${day(c.end)}` : ''), c.venue, c.category].filter(Boolean).join(' / ');
 
@@ -173,8 +175,8 @@ function render() {
   const notices = `${store?.mode === 'demo' ? '<p class="notice">お試しモード：入力した内容はこの端末だけに保存され、ほかの人には見えません。</p>' : ''}${S.sync.pending ? '<p class="notice">まだ送信されていない変更があります。</p>' : ''}`;
   const authBtn = store?.mode === 'firebase' ? `<button data-act="${user ? 'logout' : 'login'}">${user ? 'ログアウト' : 'Googleでログイン'}</button>` : '';
   headEl.innerHTML = S.tid
-    ? `${notices}<div class="head-in"><div class="brand"><a href="#"><img class="brand-mark" src="logo.png" alt="" width="28" height="32"><span>← 大会一覧</span></a>${authBtn}</div>
-    <h1>${esc(T?.name || '大会')}</h1><p class="meta">${esc(T ? meta(T) : '')}</p></div>`
+    ? `${notices}<div class="head-in"><div class="brand"><a href="#"><img class="brand-mark" src="logo.png" alt="" width="28" height="32"><span>← カップ戦一覧</span></a>${authBtn}</div>
+    <h1>${esc(T?.name || 'カップ戦')}</h1><div class="head-sub"><p class="meta">${esc(T ? meta(T) : '')}</p>${T ? '<button class="head-poster-btn" data-act="poster">QRポスター</button>' : ''}</div></div>`
     : `${notices}<div class="hero"><div class="head-in"><div class="brand"><a href="#">TEAM リフレSC</a>${authBtn}</div>
     <div class="hero-body"><div class="hero-visual"><img class="hero-emblem" src="logo.png" alt="TOCHIGI re-F-re 2004 SOCCER CLUB エンブレム" width="112" height="126"></div><div class="hero-copy"><p class="motto">RISE TO THE CHALLENGE</p><h1>${esc(APP)}</h1><p class="meta">リーグ戦・トーナメント戦の日程と結果</p></div></div></div></div>`;
   $('tabs').innerHTML = T ? `<div data-keep="tabs">${TABS.map(([k, n]) => `<a href="#${esc(S.tid)}/${k}"${k === S.tab ? ' aria-current="page"' : ''}>${n}</a>`).join('')}</div>` : '';
@@ -182,11 +184,11 @@ function render() {
   if (S.error) body = `<p class="empty">${esc(S.error)}</p>`;
   else if (!S.tid) body = home();
   else if (S.T === undefined) body = '<p class="empty">読み込んでいます…</p>';
-  else if (!T) body = '<p class="empty">この大会は見つかりませんでした。削除された可能性があります。</p>';
+  else if (!T) body = '<p class="empty">このカップ戦は見つかりませんでした。削除された可能性があります。</p>';
   else body = views[S.tab](T, L.resolver(T));
   if (user && !admin) body = `<p class="notice">${esc(user.email)} では登録・編集ができません。Googleでログインし直してください。結果の閲覧はできます。</p>` + body;
   $('main').innerHTML = body;
-  $('foot').innerHTML = T ? '<button class="link" data-act="share">この大会のURLをコピー</button>' : '';
+  $('foot').innerHTML = T ? '<button class="link" data-act="poster">QRポスターを作成</button><button class="link" data-act="share">このカップ戦のURLをコピー</button>' : '';
   for (const e of document.querySelectorAll('[data-keep]')) e.scrollLeft = keep[e.dataset.keep] || 0;
   if (focus && !$('dlg').open) $(focus)?.focus();
 }
@@ -261,6 +263,143 @@ function matchDialog(id) {
   });
 }
 
+let logoPromise = null;
+let posterSize = 'a4';
+let posterBlobUrl = '';
+
+function ensurePrintStyle(sizeId) {
+  let el = document.getElementById('poster-print-style');
+  if (!el) {
+    el = document.createElement('style');
+    el.id = 'poster-print-style';
+    document.head.appendChild(el);
+  }
+  el.textContent = printPageCss(sizeId);
+}
+
+function posterDialog(cup, tid) {
+  const d = $('dlg');
+  d.className = 'poster-dlg';
+  const sizes = Object.values(POSTER_SIZES);
+  d.innerHTML = `<div class="poster-body">
+    <div class="poster-head"><h2>QRポスター</h2><button type="button" class="btn" data-close>閉じる</button></div>
+    <div class="poster-sizes" role="group" aria-label="印刷サイズ">${sizes.map(s => `<button type="button" data-psize="${s.id}" aria-pressed="${s.id === posterSize}"><span>${esc(s.label)}</span><small>${esc(s.spec)}</small></button>`).join('')}</div>
+    <div class="poster-preview-wrap"><p class="sub">ポスターを作成しています…</p></div>
+    <div class="poster-actions">
+      <button type="button" class="btn main" id="poster-save" disabled>画像を保存（PNG）</button>
+      <button type="button" class="btn" id="poster-share" hidden>共有・写真に保存</button>
+      <button type="button" class="btn" id="poster-print" disabled>印刷 / PDF保存</button>
+    </div>
+    <p class="poster-note">A4縦・A3縦の印刷に最適化した高解像度PNGを作成します。スマホではプレビュー画像を長押しして保存することもできます。</p>
+  </div>`;
+
+  let currentBlob = null;
+  let currentUrl = '';
+  let renderToken = 0;
+  const wrap = d.querySelector('.poster-preview-wrap');
+  const saveBtn = d.querySelector('#poster-save');
+  const shareBtn = d.querySelector('#poster-share');
+  const printBtn = d.querySelector('#poster-print');
+
+  const revoke = () => {
+    if (posterBlobUrl) { URL.revokeObjectURL(posterBlobUrl); posterBlobUrl = ''; }
+    currentUrl = '';
+  };
+
+  async function build(sizeId) {
+    const token = ++renderToken;
+    posterSize = getPosterSize(sizeId).id;
+    for (const b of d.querySelectorAll('[data-psize]')) b.setAttribute('aria-pressed', String(b.dataset.psize === posterSize));
+    saveBtn.disabled = true;
+    printBtn.disabled = true;
+    shareBtn.hidden = true;
+    wrap.innerHTML = '<p class="sub">ポスターを作成しています…</p>';
+
+    try {
+      if (!logoPromise) logoPromise = loadImage('logo.png').catch(() => null);
+      const logoImg = await logoPromise;
+      const canvas = await renderPosterCanvas(cup, tid, posterSize, logoImg);
+      if (token !== renderToken) return;
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (token !== renderToken || !blob) return;
+      revoke();
+      currentBlob = blob;
+      currentUrl = URL.createObjectURL(blob);
+      posterBlobUrl = currentUrl;
+
+      const previewImg = document.createElement('img');
+      previewImg.src = currentUrl;
+      previewImg.alt = `${cup.name || 'カップ戦'} QRポスター（${getPosterSize(posterSize).label}）`;
+      wrap.innerHTML = '';
+      wrap.appendChild(previewImg);
+
+      // Update print sheet & @page size
+      ensurePrintStyle(posterSize);
+      const sheet = $('print-sheet');
+      sheet.innerHTML = '';
+      const printImg = document.createElement('img');
+      printImg.src = currentUrl;
+      printImg.alt = previewImg.alt;
+      sheet.appendChild(printImg);
+
+      saveBtn.disabled = false;
+      printBtn.disabled = false;
+
+      if (navigator.canShare && typeof File !== 'undefined') {
+        try {
+          const testFile = new File([blob], posterFilename(cup, posterSize), { type: 'image/png' });
+          shareBtn.hidden = !navigator.canShare({ files: [testFile] });
+        } catch { shareBtn.hidden = true; }
+      }
+    } catch (e) {
+      console.error(e);
+      if (token === renderToken) wrap.innerHTML = '<p class="sub">ポスターの作成に失敗しました。もう一度お試しください。</p>';
+    }
+  }
+
+  d.addEventListener('click', e => {
+    const sb = e.target.closest('[data-psize]');
+    if (sb) build(sb.dataset.psize);
+  });
+  d.querySelector('[data-close]').onclick = () => d.close();
+
+  saveBtn.onclick = () => {
+    if (!currentUrl) return;
+    const a = document.createElement('a');
+    a.href = currentUrl;
+    a.download = posterFilename(cup, posterSize);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast(`${getPosterSize(posterSize).label}のポスター画像を保存しました`);
+  };
+
+  shareBtn.onclick = async () => {
+    if (!currentBlob) return;
+    try {
+      const file = new File([currentBlob], posterFilename(cup, posterSize), { type: 'image/png' });
+      await navigator.share({ files: [file], title: `${cup.name || 'カップ戦'} QRポスター` });
+    } catch (e) {
+      if (e?.name !== 'AbortError') toast('共有できませんでした。「画像を保存（PNG）」をお試しください');
+    }
+  };
+
+  printBtn.onclick = async () => {
+    if (!currentUrl) return;
+    ensurePrintStyle(posterSize);
+    const img = $('print-sheet').querySelector('img');
+    if (img?.decode) { try { await img.decode(); } catch { /* ignore */ } }
+    window.print();
+  };
+
+  d.onclose = () => {
+    d.className = '';
+    d.onclose = null;
+  };
+  d.showModal();
+  build(posterSize);
+}
+
 const actions = {
   date(id) { S.date = id; render(); },
   view(id) { S.view = id; try { localStorage.setItem('sc-result-view', id); } catch { /* 任意の記憶 */ } render(); },
@@ -279,34 +418,33 @@ const actions = {
     const url = `${location.origin}${location.pathname}#${S.tid}/${S.tab}`;
     try { await navigator.clipboard.writeText(url); toast('URLをコピーしました'); } catch { toast(url); }
   },
-  sample() {
-    const x = new Date(); x.setDate(x.getDate() + 1);
-    commit(store.create(L.uid('c'), L.sample(today(), x.toLocaleDateString('sv-SE'))), '見本大会を追加しました');
+  poster() {
+    if (S.T && S.tid) posterDialog(S.T, S.tid);
   },
 
   'cup-info'(id) {
     const isNew = id === 'new', T = isNew ? { start: today(), end: today(), win: 3, draw: 1, loss: 0 } : S.T;
-    const f = openDialog(isNew ? '大会を作る' : '大会の設定', `
-      ${field('大会名', 'name', T.name, 'maxlength="60" required')}
+    const f = openDialog(isNew ? 'カップ戦を追加' : 'カップ戦の設定', `
+      ${field('カップ戦名', 'name', T.name, 'maxlength="60" required')}
       <div class="two">${field('開始日', 'start', T.start, 'type="date"')}${field('終了日', 'end', T.end, 'type="date"')}</div>
       ${field('会場', 'venue', T.venue, 'maxlength="60"')}${field('カテゴリ', 'category', T.category, 'maxlength="20" placeholder="U-11 など"')}
       <div class="three">${[['win', '勝ち'], ['draw', '分け'], ['loss', '負け']].map(([k, n]) => field(`勝点（${n}）`, k, T[k], 'type="number" inputmode="numeric" min="0" max="9"')).join('')}</div>`,
-    isNew ? '作る' : '保存', d => {
+    isNew ? '追加' : '保存', d => {
       const v = { name: d.name.trim(), start: d.start, end: d.end || d.start, venue: d.venue.trim(), category: d.category.trim() };
-      if (!v.name) return '大会名を入力してください';
+      if (!v.name) return 'カップ戦名を入力してください';
       if (v.end < v.start) return '終了日は開始日以降にしてください';
       for (const k of ['win', 'draw', 'loss']) { if (!/^\d$/.test(d[k])) return '勝点は0〜9で入力してください'; v[k] = +d[k]; }
       if (!isNew) return void commit(store.update(S.tid, v, v), '保存しました');
       const cid = L.uid('c');
-      commit(store.create(cid, { ...v, teams: {}, groups: {}, brackets: {}, matches: {} }), '大会を作りました');
+      commit(store.create(cid, { ...v, teams: {}, groups: {}, brackets: {}, matches: {} }), 'カップ戦を追加しました');
       location.hash = `${cid}/teams`;
-    }, isNew ? '' : '<button type="button" class="btn danger" id="del">大会を削除</button>');
+    }, isNew ? '' : '<button type="button" class="btn danger" id="del">カップ戦を削除</button>');
     if (!isNew) f.querySelector('#del').onclick = async () => {
-      if (!await ask(`「${S.T.name}」のチーム・試合・結果をすべて削除します。元には戻せません。`, '大会を削除する')) return;
+      if (!await ask(`「${S.T.name}」のチーム・試合・結果をすべて削除します。元には戻せません。`, 'カップ戦を削除する')) return;
       const tid = S.tid;
       $('dlg').close();
       location.hash = '';
-      commit(store.remove(tid), '大会を削除しました');
+      commit(store.remove(tid), 'カップ戦を削除しました');
     };
   },
 

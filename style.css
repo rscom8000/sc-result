@@ -204,3 +204,34 @@ footer { max-width: 1080px; margin: 0 auto; padding: 0 16px 40px; }
   .rank .name { width: 280px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* カップ戦ヘッダーのQRポスターボタン・フッター */
+.head-sub { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 6px; }
+.head-sub .meta { margin-top: 0; }
+.head-poster-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(126, 200, 248, .65); background: rgba(22, 126, 192, .32); color: #fff; font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.head-poster-btn:hover { background: rgba(22, 126, 192, .52); border-color: #7ec8f8; }
+footer { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: center; }
+
+/* QRポスター生成モーダル */
+dialog.poster-dlg { width: min(560px, calc(100vw - 24px)); }
+.poster-body { padding: 18px 16px 16px; display: grid; gap: 14px; }
+.poster-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.poster-sizes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.poster-sizes button { min-height: 48px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--soft); font-weight: 700; cursor: pointer; display: grid; gap: 1px; text-align: center; }
+.poster-sizes button small { font-size: 12px; font-weight: 500; color: var(--sub); }
+.poster-sizes button[aria-pressed=true] { background: var(--navy); border-color: var(--navy); color: #fff; }
+.poster-sizes button[aria-pressed=true] small { color: #c7dcf5; }
+.poster-preview-wrap { background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; justify-content: center; align-items: center; min-height: 280px; }
+.poster-preview-wrap img { display: block; width: 100%; max-width: 340px; max-height: 52dvh; height: auto; object-fit: contain; border-radius: 4px; box-shadow: 0 4px 18px rgba(13, 24, 52, .22); background: #fff; }
+.poster-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.poster-actions .btn { flex: 1 1 160px; }
+.poster-note { font-size: 12.5px; color: var(--sub); line-height: 1.5; }
+
+/* 印刷専用シート */
+#print-sheet { display: none; }
+@media print {
+  html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
+  body > :not(#print-sheet) { display: none !important; }
+  #print-sheet { display: block !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; page-break-after: avoid; break-after: avoid; }
+  #print-sheet img { display: block !important; object-fit: contain !important; page-break-inside: avoid; break-inside: avoid; }
+}
