@@ -15,7 +15,8 @@ export function getPosterSize(sizeId) {
 export function cupPublicUrl(tid, baseUrl = PUBLIC_BASE_URL) {
   const base = String(baseUrl || PUBLIC_BASE_URL).replace(/#.*$/, '');
   const normalized = base.endsWith('/') ? base : `${base}/`;
-  return `${normalized}#${encodeURIComponent(String(tid || '').trim())}/games`;
+  // QRコードは閲覧モード（公開用・編集できない画面）のURLにする
+  return `${normalized}#v/${encodeURIComponent(String(tid || '').trim())}/games`;
 }
 
 function parseYmd(ymd) {
@@ -71,13 +72,9 @@ export function createQrMatrix(url) {
 
 export function printPageCss(sizeId = 'a4') {
   const sz = getPosterSize(sizeId);
-  // Slightly trim print height (0.5mm) to avoid blank trailing pages from subpixel rounding.
-  const h = (sz.mmHeight - 0.5).toFixed(1);
-  return `@page { size: ${sz.pageSize}; margin: 0; }
-@media print {
-  #print-sheet { width: ${sz.mmWidth}mm; height: ${h}mm; }
-  #print-sheet img { width: ${sz.mmWidth}mm; height: ${h}mm; }
-}`;
+  // 用紙サイズだけを指定する。印刷シートは style.css で印刷ページ全体（幅・高さ100%）に広げるので、
+  // 0.5mm の切り詰めによる下端の白い帯は出ない。
+  return `@page { size: ${sz.pageSize}; margin: 0; }`;
 }
 
 export function loadImage(src) {
@@ -731,4 +728,57 @@ export async function renderPosterCanvas(cup, tid, sizeId = 'a4', logoImg = null
   });
 
   return canvas;
+}
+
+// ---------- 余白なしPDF ----------
+// iPhone / iPad の印刷は @page の margin: 0 を反映しないため、用紙ぴったりの1ページPDFを自前で作る。
+const PT_PER_MM = 72 / 25.4;
+
+export function isAppleTouchDevice(nav = globalThis.navigator) {
+  if (!nav) return false;
+  const ua = String(nav.userAgent || '');
+  // iPadOS の Safari は Mac として名乗ることがある
+  return /iP(hone|ad|od)/.test(ua) || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1);
+}
+
+// jpeg: JPEG画像のバイト列（Uint8Array）。用紙サイズちょうどの1ページに画像を全面配置する。
+export function buildPosterPdf(jpeg, pxWidth, pxHeight, sizeId = 'a4') {
+  const sz = getPosterSize(sizeId);
+  const w = (sz.mmWidth * PT_PER_MM).toFixed(2);
+  const h = (sz.mmHeight * PT_PER_MM).toFixed(2);
+  const enc = new TextEncoder();
+  const chunks = [];
+  const offsets = [];
+  let length = 0;
+  const push = part => {
+    const bytes = typeof part === 'string' ? enc.encode(part) : part;
+    chunks.push(bytes);
+    length += bytes.length;
+  };
+  const obj = (n, body, stream) => {
+    offsets[n] = length;
+    push(`${n} 0 obj\n${body}\n`);
+    if (stream) { push('stream\n'); push(stream); push('\nendstream\n'); }
+    push('endobj\n');
+  };
+  push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`);
+  obj(4, `<< /Type /XObject /Subtype /Image /Width ${pxWidth} /Height ${pxHeight} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>`, jpeg);
+  const content = `q ${w} 0 0 ${h} 0 0 cm /Im0 Do Q`;
+  obj(5, `<< /Length ${content.length} >>`, enc.encode(content));
+  const xref = length;
+  let table = 'xref\n0 6\n0000000000 65535 f \n';
+  for (let n = 1; n <= 5; n++) table += `${String(offsets[n]).padStart(10, '0')} 00000 n \n`;
+  push(table);
+  push(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  const out = new Uint8Array(length);
+  let at = 0;
+  for (const ch of chunks) { out.set(ch, at); at += ch.length; }
+  return out;
+}
+
+export function posterPdfFilename(cup, sizeId = 'a4') {
+  return posterFilename(cup, sizeId).replace(/\.png$/, '.pdf');
 }

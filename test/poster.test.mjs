@@ -10,16 +10,19 @@ import {
   posterFilename,
   createQrMatrix,
   printPageCss,
+  buildPosterPdf,
+  posterPdfFilename,
+  isAppleTouchDevice,
 } from '../js/poster.js';
 
-test('cupPublicUrlは公開ページのハッシュルーティングURLを返す', () => {
+test('cupPublicUrlは閲覧モードのハッシュルーティングURLを返す', () => {
   assert.equal(
     cupPublicUrl('c123abc'),
-    'https://rscom8000.github.io/sc-result/#c123abc/games'
+    'https://rscom8000.github.io/sc-result/#v/c123abc/games'
   );
   assert.equal(
     cupPublicUrl('c123abc', 'https://rscom8000.github.io/sc-result'),
-    'https://rscom8000.github.io/sc-result/#c123abc/games'
+    'https://rscom8000.github.io/sc-result/#v/c123abc/games'
   );
   assert.equal(PUBLIC_BASE_URL, 'https://rscom8000.github.io/sc-result/');
 });
@@ -78,8 +81,35 @@ test('createQrMatrixはローカルで正方QRマトリクスを生成する', (
 test('printPageCssはA4縦・A3縦の@page指定を出力する', () => {
   const a4 = printPageCss('a4');
   assert.match(a4, /@page\s*\{\s*size:\s*A4 portrait;\s*margin:\s*0;\s*\}/);
-  assert.match(a4, /210mm/);
+  assert.match(a4, /margin:\s*0/);
+  assert.doesNotMatch(a4, /296\.5mm/);
   const a3 = printPageCss('a3');
   assert.match(a3, /@page\s*\{\s*size:\s*A3 portrait;\s*margin:\s*0;\s*\}/);
-  assert.match(a3, /297mm/);
+  assert.match(a3, /margin:\s*0/);
+  assert.doesNotMatch(a3, /419\.5mm/);
+});
+
+test('buildPosterPdfは用紙サイズちょうどの1ページPDFにポスター画像を全面配置する', async () => {
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  for (const [id, w, h] of [['a4', 595.28, 841.89], ['a3', 841.89, 1190.55]]) {
+    const pdf = buildPosterPdf(jpeg, 2480, 3508, id);
+    const text = new TextDecoder('latin1').decode(pdf);
+    assert.ok(text.startsWith('%PDF-1.4'));
+    assert.match(text, /\/Count 1/);
+    const box = /\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(text);
+    assert.ok(Math.abs(+box[1] - w) < 0.05 && Math.abs(+box[2] - h) < 0.05, `${id} page size`);
+    assert.ok(text.includes(`q ${box[1]} 0 0 ${box[2]} 0 0 cm /Im0 Do Q`), `${id} image fills page`);
+    const start = Number(/startxref\n(\d+)/.exec(text)[1]);
+    assert.equal(text.slice(start, start + 4), 'xref');
+    const entries = [...text.slice(start).matchAll(/^(\d{10}) 00000 n $/gm)].map(m => +m[1]);
+    assert.equal(entries.length, 5);
+    entries.forEach((off, i) => assert.ok(text.startsWith(`${i + 1} 0 obj`, off), `xref ${i + 1}`));
+  }
+  assert.equal(posterPdfFilename({ name: 'リフレカップ' }, 'a3'), 'poster-リフレカップ-A3.pdf');
+});
+
+test('isAppleTouchDeviceはiPhone・iPadを判定する', () => {
+  assert.equal(isAppleTouchDevice({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', platform: 'iPhone', maxTouchPoints: 5 }), true);
+  assert.equal(isAppleTouchDevice({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)', platform: 'MacIntel', maxTouchPoints: 5 }), true);
+  assert.equal(isAppleTouchDevice({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', platform: 'Win32', maxTouchPoints: 0 }), false);
 });

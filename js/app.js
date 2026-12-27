@@ -1,6 +1,7 @@
 import * as L from './logic.js';
+import { parseRoute, routeHash } from './logic.js';
 import { createStore, DEL } from './store.js';
-import { POSTER_SIZES, getPosterSize, posterFilename, printPageCss, loadImage, renderPosterCanvas } from './poster.js';
+import { POSTER_SIZES, getPosterSize, posterFilename, posterPdfFilename, printPageCss, loadImage, renderPosterCanvas, isAppleTouchDevice, buildPosterPdf } from './poster.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -13,6 +14,9 @@ const TABS = [['games', '日程・結果'], ['league', '順位表'], ['cup', '�
 
 const S = { index: null, T: undefined, tid: null, tab: 'games', auth: { user: null, admin: false }, date: null, stage: '', team: '', view: 'list', sync: {}, error: '' };
 let store, stop = () => {};
+// 閲覧モード（#v/...）では、ログインしていても編集操作とポスター作成を出さない
+let viewMode = parseRoute(location.hash).view;
+const canEdit = () => L.canEditInMode(viewMode, S.auth.admin);
 try { S.view = localStorage.getItem('sc-result-view') || 'list'; } catch { /* 保存できなくても表示はできる */ }
 
 // ---------- 共通の部品 ----------
@@ -69,14 +73,16 @@ function matchCard(m, R, { where = true } = {}) {
   const h = R.side(m.h), a = R.side(m.a), o = L.played(m) || isOut(m) ? R.outcome(m.id) : null;
   const w = m.k === 'g' && L.played(m) ? (m.hs > m.as ? 'h' : m.hs < m.as ? 'a' : '') : o?.w || '';
   const side = (s, k, score, pk) => `<div class="side${w === k ? ' win' : ''}${s.id ? '' : ' tbd'}">
-    <span class="kit"${s.id ? ` style="--c:${color(S.T.teams[s.id].color)}"` : ''}></span><span class="nm">${esc(s.label)}</span>
+    <span class="kit"${s.id ? ` style="--c:${color(S.T.teams[s.id].color)}"` : ''}></span><span class="nm" title="${esc(s.label)}">${esc(s.label)}</span>
     <span class="pt">${L.played(m) ? `${pk != null ? `<i>PK ${esc(pk)}</i>` : ''}<b>${esc(score)}</b>` : ''}</span></div>`;
   const b = m.k === 'b' ? S.T.brackets?.[m.b] : null;
+  const round = !b ? '' : L.isPlace(b) ? (m.rn || '') : L.roundName(b.size, m.r, m.third);
+  const ref = L.refereeLabel(S.T, m.ref);
   const info = where
-    ? `<span>${esc(label(m))}${b ? ` ${L.roundName(b.size, m.r, m.third)}` : ''}</span><span>${m.court ? `${esc(m.court)}コート` : ''}</span>`
+    ? `<span>${esc(label(m))}${round ? ` ${esc(round)}` : ''}</span><span>${m.court ? `${esc(m.court)}コート` : ''}</span>`
     : `<span>試合${esc(m.no)}</span><span>${m.date ? esc(day(m.date)) : ''} ${esc(m.time || '')}</span>`;
-  const inner = `<div class="info">${info}</div>${side(h, 'h', m.hs, m.hp)}${side(a, 'a', m.as, m.ap)}`;
-  return S.auth.admin ? `<button class="match" data-act="match" data-id="${esc(m.id)}">${inner}</button>` : `<div class="match">${inner}</div>`;
+  const inner = `<div class="info">${info}</div>${side(h, 'h', m.hs, m.hp)}${side(a, 'a', m.as, m.ap)}${ref ? `<div class="ref">審判 ${esc(ref)}</div>` : ''}`;
+  return canEdit() ? `<button class="match" data-act="match" data-id="${esc(m.id)}">${inner}</button>` : `<div class="match">${inner}</div>`;
 }
 
 // ---------- 各画面 ----------
@@ -84,8 +90,8 @@ function matchCard(m, R, { where = true } = {}) {
 const views = {
   games(T, R) {
     const all = L.list(T.matches).filter(m => !isOut(m)).sort(L.byTime);
-    const admin = S.auth.admin ? `<div class="bar"><button class="btn main" data-act="add-match">試合を追加</button><button class="btn" data-act="robin">総当たりを自動作成</button></div>` : '';
-    if (!all.length) return admin + `<p class="empty">まだ試合がありません。${S.auth.admin ? 'チームとグループを登録してから、総当たりを自動作成できます。' : ''}</p>`;
+    const admin = canEdit() ? `<div class="bar"><button class="btn main" data-act="add-match">試合を追加</button><button class="btn" data-act="robin">総当たりを自動作成</button></div>` : '';
+    if (!all.length) return admin + `<p class="empty">まだ試合がありません。${canEdit() ? 'チームとグループを登録してから、総当たりを自動作成できます。' : ''}</p>`;
     const dates = [...new Set(all.map(m => m.date || ''))];
     if (!dates.includes(S.date)) S.date = dates.includes(today()) ? today() : all.find(m => !L.played(m))?.date ?? dates.filter(Boolean).pop() ?? '';
     const hit = m => (!S.stage || S.stage === (m.g || m.b)) && (!S.team || [m.h, m.a].some(x => R.side(x).id === S.team));
@@ -102,36 +108,43 @@ const views = {
         <div class="seg"><button data-act="view" data-id="list" aria-pressed="${S.view === 'list'}">一覧</button><button data-act="view" data-id="grid" aria-pressed="${S.view === 'grid'}">表</button></div>
       </div>
       ${!shown.length ? '<p class="empty">この条件の試合はありません。</p>' : S.view === 'grid'
-        ? `<div class="scroll" data-keep="grid"><table class="grid" style="--n:${courts.length}"><thead><tr><th>時刻</th>${courts.map(c => `<th>${c ? `${esc(c)}コート` : 'コート未定'}</th>`).join('')}</tr></thead>
+        ? `${courts.length > 1 ? '<p class="grid-hint">← 表は横にスクロールできます →</p>' : ''}<div class="scroll fit" data-keep="grid" tabindex="0" role="region" aria-label="コートごとの表（横にスクロールできます）"><table class="grid" style="--n:${courts.length}"><thead><tr><th>時刻</th>${courts.map(c => `<th>${c ? `${esc(c)}コート` : 'コート未定'}</th>`).join('')}</tr></thead>
            <tbody>${times.map(t => `<tr><td>${esc(t || '未定')}</td>${courts.map(c => `<td>${at(t, c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
         : times.map(t => `<section class="slot"><time>${esc(t || '未定')}</time><div>${at(t)}</div></section>`).join('')}`;
   },
 
   league(T, R) {
     const groups = L.list(T.groups);
-    if (!groups.length) return `<p class="empty">まだグループがありません。${S.auth.admin ? '<br><button class="btn main" data-act="group">グループを作る</button>' : ''}</p>`;
+    if (!groups.length) return `<p class="empty">まだグループがありません。${canEdit() ? '<br><button class="btn main" data-act="group">グループを作る</button>' : ''}</p>`;
     const mark = { w: ['○', '勝ち'], d: ['△', '引き分け'], l: ['●', '負け'] };
-    return groups.map(g => {
+    return groups.map((g, gi) => {
       const s = R.table(g.id);
       return `<div class="head-row"><h2>${esc(g.name)}</h2><span class="sub">${s.total ? s.left ? `残り${s.left}試合` : '全試合終了' : '試合未登録'}</span></div>
-        <div class="scroll" data-keep="lg-${esc(g.id)}"><table class="rank"><thead><tr><th class="name">順位・チーム</th>${['勝点', '試合', '勝', '分', '負', '得', '失', '得失', '最近5試合'].map(x => `<th>${x}</th>`).join('')}</tr></thead><tbody>
-        ${s.rows.map(r => `<tr><td class="name"><span><em>${s.rows.some(x => x.n) ? r.rank : '-'}</em><i class="kit" style="--c:${color(T.teams[r.id].color)}"></i>${esc(T.teams[r.id].name)}</span></td>
+        ${gi === 0 ? '<p class="grid-hint rank-hint">← 順位表は横にスクロールできます →</p>' : ''}<div class="scroll rank-scroll" data-keep="lg-${esc(g.id)}" tabindex="0" role="region" aria-label="${esc(g.name)}の順位表（横にスクロールできます）"><table class="rank"><thead><tr><th class="name">順位・チーム</th>${['勝点', '試合', '勝', '分', '負', '得', '失', '得失', '最近5試合'].map(x => `<th${x === '最近5試合' ? ' class="form-col"' : ''}>${x}</th>`).join('')}</tr></thead><tbody>
+        ${s.rows.map(r => `<tr><td class="name"><span><em>${s.rows.some(x => x.n) ? r.rank : '-'}</em><i class="kit" style="--c:${color(T.teams[r.id].color)}"></i><span class="tn" title="${esc(T.teams[r.id].name)}">${esc(T.teams[r.id].name)}</span>${r.form.length ? `<span class="form form-inline">${r.form.slice(-5).map(f => `<i class="${f}" role="img" aria-label="${mark[f][1]}">${mark[f][0]}</i>`).join('')}</span>` : ''}</span></td>
           <td class="pts">${r.pts}</td>${[r.n, r.w, r.d, r.l, r.gf, r.ga, r.gd > 0 ? `+${r.gd}` : r.gd].map(v => `<td>${v}</td>`).join('')}
-          <td><span class="form">${r.form.slice(-5).map(f => `<i class="${f}" role="img" aria-label="${mark[f][1]}">${mark[f][0]}</i>`).join('')}</span></td></tr>`).join('')}
+          <td class="form-col"><span class="form">${r.form.slice(-5).map(f => `<i class="${f}" role="img" aria-label="${mark[f][1]}">${mark[f][0]}</i>`).join('')}</span></td></tr>`).join('')}
         </tbody></table></div>${s.rows.length ? '' : '<p class="empty">チームが登録されていません。</p>'}`;
     }).join('') + `<p class="sub" style="margin-top:20px">勝点: 勝ち${T.win}・分け${T.draw}・負け${T.loss}。並んだ場合は得失点差、総得点、直接対決の順で決まります。それでも並べば同順位です。</p>`;
   },
 
   cup(T, R) {
-    const admin = S.auth.admin ? `<div class="bar"><button class="btn main" data-act="bracket">トーナメントを作る</button></div>` : '';
+    const admin = canEdit() ? `<div class="bar"><button class="btn main" data-act="bracket">トーナメントを作る</button></div>` : '';
     const bs = L.list(T.brackets);
     if (!bs.length) return admin + '<p class="empty">まだトーナメントがありません。</p>';
     return admin + bs.map(b => {
       const ms = L.bracketMatches(T, b.id), third = ms.find(m => m.third);
+      if (L.isPlace(b)) {
+        const tied = ms.some(m => [m.h, m.a].some(x => R.side(x).tied));
+        return `<div class="head-row"><h2>${esc(b.name)}</h2>${canEdit() ? `<button class="link" data-act="edit-bracket" data-id="${esc(b.id)}">名前の変更・削除</button>` : ''}</div>
+        <p class="sub place-note">順位別トーナメント${canEdit() ? '。試合をタップすると、得点・PK・対戦・日時・コート・審判を変更できます。' : ''}</p>
+        ${tied && canEdit() ? '<p class="notice">予選が同順位のため、進出チームを自動で決められない枠があります。試合を開き、チームを直接選んでください。</p>' : ''}
+        <ol class="place-list">${ms.map(m => `<li><div class="place-head"><span>試合${esc(m.no)}</span><span>${esc(m.rn || '')}</span><span>${m.date ? esc(day(m.date)) + ' ' : ''}${esc(m.time || '')}${m.court ? '　' + esc(m.court) + 'コート' : ''}</span></div>${matchCard(m, R, { where: false })}</li>`).join('')}</ol>`;
+      }
       const tied = ms.some(m => [m.h, m.a].some(x => R.side(x).tied));
       const rounds = Array.from({ length: Math.log2(b.size) }, (_, r) => ms.filter(m => m.r === r && !m.third).sort((x, y) => x.i - y.i));
-      return `<div class="head-row"><h2>${esc(b.name)}</h2>${S.auth.admin ? `<button class="link" data-act="edit-bracket" data-id="${esc(b.id)}">名前の変更・削除</button>` : ''}</div>
-        ${tied && S.auth.admin ? '<p class="notice">予選が同順位のため、進出チームを自動で決められない枠があります。試合を開き、チームを直接選んでください。</p>' : ''}
+      return `<div class="head-row"><h2>${esc(b.name)}</h2>${canEdit() ? `<button class="link" data-act="edit-bracket" data-id="${esc(b.id)}">名前の変更・削除</button>` : ''}</div>
+        ${tied && canEdit() ? '<p class="notice">予選が同順位のため、進出チームを自動で決められない枠があります。試合を開き、チームを直接選んでください。</p>' : ''}
         <div class="scroll" data-keep="cup-${esc(b.id)}"><div class="tree">${rounds.map((x, r) => `<div class="round"><h3>${L.roundName(b.size, r)}</h3>${x.map(m => `<div class="cell">${matchCard(m, R, { where: false })}</div>`).join('')}</div>`).join('')}</div></div>
         ${third ? `<div class="third"><h3>3位決定戦</h3>${matchCard(third, R, { where: false })}</div>` : ''}`;
     }).join('');
@@ -145,7 +158,7 @@ const views = {
   },
 
   teams(T) {
-    const groups = L.list(T.groups), teams = L.list(T.teams), admin = S.auth.admin;
+    const groups = L.list(T.groups), teams = L.list(T.teams), admin = canEdit();
     const block = (name, ts, g) => `<div class="head-row"><h2>${esc(name)}</h2>${admin && g ? `<button class="link" data-act="group" data-id="${esc(g)}">名前の変更・削除</button>` : ''}</div>
       ${ts.length ? `<ul class="teams">${ts.map(t => `<li><button data-act="${admin ? 'team' : 'team-games'}" data-id="${esc(t.id)}"><span class="kit" style="--c:${color(t.color)}"></span><span>${esc(t.name)}</span><span class="sub">${admin ? '編集' : '試合を見る'}</span></button></li>`).join('')}</ul>` : '<p class="sub">チームが登録されていません。</p>'}`;
     const rest = teams.filter(t => !T.groups?.[t.g]);
@@ -158,9 +171,9 @@ const views = {
 
 function home() {
   const cups = Object.entries(S.index || {}).sort((a, b) => (b[1].start || '').localeCompare(a[1].start || ''));
-  return `${S.auth.admin ? '<div class="bar"><button class="btn main" data-act="cup-info" data-id="new">カップ戦を追加</button></div>' : ''}
+  return `${canEdit() ? '<div class="bar"><button class="btn main" data-act="cup-info" data-id="new">カップ戦を追加</button></div>' : ''}
     ${S.index === null ? '<p class="empty">読み込んでいます…</p>' : cups.length
-      ? `<ul class="cups">${cups.map(([id, c]) => `<li><a href="#${esc(id)}/games"><strong>${esc(c.name)}</strong><span class="sub">${esc(meta(c))}</span></a></li>`).join('')}</ul>`
+      ? `<ul class="cups">${cups.map(([id, c]) => `<li><a href="${esc(routeHash(viewMode, id, 'games'))}"><strong>${esc(c.name)}</strong><span class="sub">${esc(meta(c))}</span></a></li>`).join('')}</ul>`
       : '<p class="empty">まだカップ戦がありません。</p>'}`;
 }
 const meta = c => [c.start && day(c.start) + (c.end && c.end !== c.start ? `〜${day(c.end)}` : ''), c.venue, c.category].filter(Boolean).join(' / ');
@@ -168,27 +181,29 @@ const meta = c => [c.start && day(c.start) + (c.end && c.end !== c.start ? `〜$
 function render() {
   const T = S.tid ? S.T : null, focus = document.activeElement?.id;
   const keep = Object.fromEntries([...document.querySelectorAll('[data-keep]')].map(e => [e.dataset.keep, e.scrollLeft]));
-  const { user, admin } = S.auth;
+  const { user } = S.auth;
+  const admin = canEdit();
   document.title = T ? `${T.name}｜${APP}` : APP;
   const headEl = $('head');
   headEl.className = S.tid ? '' : 'is-home';
-  const notices = `${store?.mode === 'demo' ? '<p class="notice">お試しモード：入力した内容はこの端末だけに保存され、ほかの人には見えません。</p>' : ''}${S.sync.pending ? '<p class="notice">まだ送信されていない変更があります。</p>' : ''}`;
-  const authBtn = store?.mode === 'firebase' ? `<button data-act="${user ? 'logout' : 'login'}">${user ? 'ログアウト' : 'Googleでログイン'}</button>` : '';
+  const notices = `${store?.mode === 'demo' && !viewMode ? '<p class="notice">お試しモード：入力した内容はこの端末だけに保存され、ほかの人には見えません。</p>' : ''}${S.sync.pending ? '<p class="notice">まだ送信されていない変更があります。</p>' : ''}`;
+  const modeBadge = `<span class="mode-badge">${viewMode ? '閲覧モード' : '編集モード'}</span>`;
+  const authBtn = `<span class="brand-actions">${modeBadge}${!viewMode && store?.mode === 'firebase' ? `<button data-act="${user ? 'logout' : 'login'}">${user ? 'ログアウト' : 'Googleでログイン'}</button>` : ''}</span>`;
   headEl.innerHTML = S.tid
-    ? `${notices}<div class="head-in"><div class="brand"><a href="#"><img class="brand-mark" src="logo.png" alt="" width="28" height="32"><span>← カップ戦一覧</span></a>${authBtn}</div>
-    <h1>${esc(T?.name || 'カップ戦')}</h1><div class="head-sub"><p class="meta">${esc(T ? meta(T) : '')}</p>${T ? '<button class="head-poster-btn" data-act="poster">QRポスター</button>' : ''}</div></div>`
-    : `${notices}<div class="hero"><div class="head-in"><div class="brand"><a href="#">TEAM リフレSC</a>${authBtn}</div>
+    ? `${notices}<div class="head-in"><div class="brand"><a href="${routeHash(viewMode) || '#'}"><img class="brand-mark" src="logo.png" alt="" width="28" height="32"><span>← カップ戦一覧</span></a>${authBtn}</div>
+    <h1>${esc(T?.name || 'カップ戦')}</h1><div class="head-sub"><p class="meta">${esc(T ? meta(T) : '')}</p>${T && canEdit() ? '<button class="head-poster-btn" data-act="poster">QRポスター</button>' : ''}</div></div>`
+    : `${notices}<div class="hero"><div class="head-in"><div class="brand"><a href="${routeHash(viewMode) || '#'}">TEAM リフレSC</a>${authBtn}</div>
     <div class="hero-body"><div class="hero-visual"><img class="hero-emblem" src="logo.png" alt="TOCHIGI re-F-re 2004 SOCCER CLUB エンブレム" width="112" height="126"></div><div class="hero-copy"><p class="motto">RISE TO THE CHALLENGE</p><h1>${esc(APP)}</h1><p class="meta">リーグ戦・トーナメント戦の日程と結果</p></div></div></div></div>`;
-  $('tabs').innerHTML = T ? `<div data-keep="tabs">${TABS.map(([k, n]) => `<a href="#${esc(S.tid)}/${k}"${k === S.tab ? ' aria-current="page"' : ''}>${n}</a>`).join('')}</div>` : '';
+  $('tabs').innerHTML = T ? `<div data-keep="tabs">${TABS.map(([k, n]) => `<a href="${esc(routeHash(viewMode, S.tid, k))}"${k === S.tab ? ' aria-current="page"' : ''}>${n}</a>`).join('')}</div>` : '';
   let body;
   if (S.error) body = `<p class="empty">${esc(S.error)}</p>`;
   else if (!S.tid) body = home();
   else if (S.T === undefined) body = '<p class="empty">読み込んでいます…</p>';
   else if (!T) body = '<p class="empty">このカップ戦は見つかりませんでした。削除された可能性があります。</p>';
   else body = views[S.tab](T, L.resolver(T));
-  if (user && !admin) body = `<p class="notice">${esc(user.email)} では登録・編集ができません。Googleでログインし直してください。結果の閲覧はできます。</p>` + body;
+  if (!viewMode && user && !admin) body = `<p class="notice">${esc(user.email)} では登録・編集ができません。Googleでログインし直してください。結果の閲覧はできます。</p>` + body;
   $('main').innerHTML = body;
-  $('foot').innerHTML = T ? '<button class="link" data-act="poster">QRポスターを作成</button><button class="link" data-act="share">このカップ戦のURLをコピー</button>' : '';
+  $('foot').innerHTML = T ? `${canEdit() ? '<button class="link" data-act="poster">QRポスターを作成</button>' : ''}<button class="link" data-act="share">${viewMode ? 'このカップ戦のURLをコピー' : '閲覧用URLをコピー'}</button>` : '';
   for (const e of document.querySelectorAll('[data-keep]')) e.scrollLeft = keep[e.dataset.keep] || 0;
   if (focus && !$('dlg').open) $(focus)?.focus();
 }
@@ -208,12 +223,14 @@ function clearRefs(test, skip = {}) {
 const drop = ms => Object.fromEntries(ms.map(m => [`matches.${m.id}`, DEL]));
 
 function refOptions(cur, m) {
-  const T = S.T, prev = m ? L.bracketMatches(T, m.b).filter(x => x.r < m.r) : [];
+  const T = S.T, prev = !m ? [] : L.isPlace(T.brackets?.[m.b])
+    ? L.list(T.matches).filter(x => x.k === 'b' && x.id !== m.id).sort((x, y) => (x.b === m.b ? 0 : 1) - (y.b === m.b ? 0 : 1) || x.no - y.no)
+    : L.bracketMatches(T, m.b).filter(x => x.r < m.r);
   const ranks = L.list(T.groups).flatMap(g => L.list(T.teams).filter(t => t.g === g.id).map((_, i) => [`G:${g.id}:${i + 1}`, `${g.name} ${i + 1}位`]));
   const part = (name, items) => items.length ? `<optgroup label="${name}">${items.map(([v, l]) => opt(v, l, cur)).join('')}</optgroup>` : '';
   return opt('', '未定', cur) + (!m || m.r === 0 ? opt('BYE', '不戦勝（相手なし）', cur) : '')
     + part('予選の順位', ranks)
-    + part('前の試合の結果', prev.flatMap(x => [[`W:${x.id}`, `試合${x.no}の勝者`], [`L:${x.id}`, `試合${x.no}の敗者`]]))
+    + part('前の試合の結果', prev.flatMap(x => [[`W:${x.id}`, `${x.b !== m?.b ? `${T.brackets?.[x.b]?.name || ''} ` : ''}試合${x.no}の勝者`], [`L:${x.id}`, `${x.b !== m?.b ? `${T.brackets?.[x.b]?.name || ''} ` : ''}試合${x.no}の敗者`]]))
     + part('チームを直接選ぶ', L.list(T.teams).map(t => [`T:${t.id}`, t.name]));
 }
 
@@ -224,12 +241,23 @@ function matchDialog(id) {
   const sides = cup ? refOptions : null;
   const members = L.list(T.teams).filter(t => t.g === m.g || [m.h, m.a].includes(`T:${t.id}`));
   const pick = (k, cur) => `<select id="f-${k}" name="${k}">${cup ? sides(cur, m) : members.map(t => opt(`T:${t.id}`, t.name, cur)).join('')}</select>`;
-  const f = openDialog(`${label(m)}${cup ? ` ${L.roundName(T.brackets[m.b].size, m.r, m.third)}` : ''}`, `
+  const place = cup && L.isPlace(T.brackets[m.b]);
+  const refCur = m.ref || '';
+  const refKnown = !refCur || refCur.startsWith('T:') || refCur.startsWith('S:');
+  const refSel = `<select id="f-ref" name="ref"><option value="">なし</option>
+    <optgroup label="枠（リーグの順位）">${L.groupLetters(T).flatMap(g => Array.from({ length: g.n }, (_, i) => opt(`S:${g.letter}${i + 1}`, `${g.letter}${i + 1}`, refCur))).join('')}</optgroup>
+    <optgroup label="チーム">${L.list(T.teams).map(t => opt(`T:${t.id}`, t.name, refCur)).join('')}</optgroup>
+    <option value="__free"${refCur && !refKnown ? ' selected' : ''}>自由入力…</option></select>
+    <input id="f-reftext" name="reftext" maxlength="30" placeholder="審判名など" value="${esc(refCur && !refKnown ? refCur : '')}"${refCur && !refKnown ? '' : ' hidden'}>`;
+  const f = openDialog(`${label(m)}${cup ? ` ${place ? `試合${m.no}${m.rn ? ' ' + m.rn : ''}` : L.roundName(T.brackets[m.b].size, m.r, m.third)}` : ''}`, `
     <div class="score">${step('hs', h.label, m.hs)}${step('as', a.label, m.as)}</div>
     ${cup ? `<div class="score" id="pk" hidden><p class="sub">同点のため、PK戦のスコアを入力してください</p>${step('hp', h.label, m.hp)}${step('ap', a.label, m.ap)}</div>` : ''}
     <details${L.played(m) || m.date ? '' : ' open'}><summary>日時・コート・対戦を変更</summary><div>
       ${field('日付', 'date', m.date, 'type="date"')}<div class="two">${field('時刻', 'time', m.time, 'type="time"')}${field('コート', 'court', m.court, 'maxlength="10"')}</div>
       <label>対戦（上）${pick('h', m.h)}</label><label>対戦（下）${pick('a', m.a)}</label>
+      <label>審判${refSel}</label>
+      ${place ? `<div class="two">${field('勝者の最終順位（空欄なら決めない）', 'pw', m.pw ?? '', 'type="number" inputmode="numeric" min="1" max="200"')}${field('敗者の最終順位', 'pl', m.pl ?? '', 'type="number" inputmode="numeric" min="1" max="200"')}</div>
+      ${field('試合の呼び名', 'rn', m.rn || '', 'maxlength="30"')}` : ''}
       ${cup ? '' : '<div><button type="button" class="btn danger" id="del">この試合を削除</button></div>'}</div></details>`,
   '保存', d => {
     const num = v => v === '' || v === undefined ? null : /^\d{1,2}$/.test(v) ? +v : NaN;
@@ -239,11 +267,22 @@ function matchDialog(id) {
     if ((hs === null) !== (as === null)) return '両チームの得点を入力してください';
     if (tie && (hp === null || ap === null || hp === ap)) return 'PK戦のスコアを、差がつく形で入力してください';
     if (d.h && d.h === d.a) return '上と下に同じチーム（枠）は選べません';
-    const next = { hs, as, hp, ap, date: d.date, time: d.time, court: d.court.trim(), h: d.h, a: d.a }, p = {};
+    const ref = d.ref === '__free' ? (d.reftext || '').trim() : (d.ref || '');
+    let pw = null, pl = null, rn = m.rn;
+    if (place) {
+      rn = (d.rn || '').trim();
+      const pn = v => v === '' || v === undefined ? null : /^\d{1,3}$/.test(v) ? +v : NaN;
+      pw = pn(d.pw); pl = pn(d.pl);
+      if (Number.isNaN(pw) || Number.isNaN(pl)) return '最終順位は1〜200の数字で入力してください';
+      if ((pw === null) !== (pl === null)) return '勝者と敗者の最終順位を両方入力するか、両方空欄にしてください';
+      if (pw !== null && pw === pl) return '勝者と敗者の最終順位は別の数字にしてください';
+    }
+    const next = { hs, as, hp, ap, date: d.date, time: d.time, court: d.court.trim(), h: d.h, a: d.a, ref, ...(place ? { pw, pl, rn } : {}) }, p = {};
     for (const [k, v] of Object.entries(next)) if ((m[k] ?? '') !== (v ?? '')) p[`matches.${id}.${k}`] = v ?? DEL;
     if (Object.keys(p).length) save(p);
   }, L.played(m) ? '<button type="button" class="btn danger" id="undo">結果を取り消す</button>' : '');
 
+  f.querySelector('#f-ref').onchange = e => { f.querySelector('#f-reftext').hidden = e.target.value !== '__free'; };
   const pk = () => { const x = f.querySelector('#pk'); if (x) x.hidden = !(f.hs.value !== '' && f.hs.value === f.as.value); };
   f.addEventListener('input', pk); pk();
   f.addEventListener('click', async e => {
@@ -280,6 +319,7 @@ function ensurePrintStyle(sizeId) {
 function posterDialog(cup, tid) {
   const d = $('dlg');
   d.className = 'poster-dlg';
+  const appleTouch = isAppleTouchDevice();
   const sizes = Object.values(POSTER_SIZES);
   d.innerHTML = `<div class="poster-body">
     <div class="poster-head"><h2>QRポスター</h2><button type="button" class="btn" data-close>閉じる</button></div>
@@ -291,11 +331,19 @@ function posterDialog(cup, tid) {
       <button type="button" class="btn" id="poster-print" disabled>印刷 / PDF保存</button>
     </div>
     <p class="poster-note">A4縦・A3縦の印刷に最適化した高解像度PNGを作成します。スマホではプレビュー画像を長押しして保存することもできます。</p>
+    <p class="poster-note">QRコードを読み取ると、編集できない閲覧モードでこのカップ戦が開きます。</p>
+    <p class="poster-note" id="poster-print-note">${appleTouch
+      ? '「印刷 / PDF保存」を押すと、余白なしのPDFを付けた共有メニューが開きます。そこで「プリント」を選んでください。'
+      : '印刷するときは、用紙サイズをA4またはA3の縦にし、余白を「なし」にしてください。'}プリンターに「フチなし」があれば選ぶと、紙の端まで印刷できます。プリンターによっては、ふちなし印刷に対応していないと周囲に余白が残ります。</p>
   </div>`;
 
   let currentBlob = null;
   let currentUrl = '';
   let renderToken = 0;
+  // iPhone / iPad 用: プレビュー作成時に用意した、用紙ぴったりのPDF（今のサイズのものだけ）
+  let pdfFile = null;
+  let pdfSize = '';
+  let pdfFailed = false;
   const wrap = d.querySelector('.poster-preview-wrap');
   const saveBtn = d.querySelector('#poster-save');
   const shareBtn = d.querySelector('#poster-share');
@@ -313,15 +361,40 @@ function posterDialog(cup, tid) {
     saveBtn.disabled = true;
     printBtn.disabled = true;
     shareBtn.hidden = true;
+    pdfFile = null;
+    pdfSize = '';
+    pdfFailed = false;
     wrap.innerHTML = '<p class="sub">ポスターを作成しています…</p>';
 
     try {
       if (!logoPromise) logoPromise = loadImage('logo.png').catch(() => null);
       const logoImg = await logoPromise;
       const canvas = await renderPosterCanvas(cup, tid, posterSize, logoImg);
-      if (token !== renderToken) return;
+      if (token !== renderToken) { canvas.width = 0; canvas.height = 0; return; }
       const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-      if (token !== renderToken || !blob) return;
+      if (token !== renderToken || !blob) {
+        if (token !== renderToken) { canvas.width = 0; canvas.height = 0; }
+        else { canvas.width = 0; canvas.height = 0; wrap.innerHTML = '<p class="sub">ポスターの作成に失敗しました。もう一度お試しください。</p>'; }
+        return;
+      }
+      // iPhone / iPad: タップの後ではなく、ここで描画済みのcanvasから直接PDFを作る（2枚目のcanvasは作らない）
+      let preparedPdf = null;
+      let prepareFailed = false;
+      if (appleTouch) {
+        try {
+          const jpeg = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.95));
+          if (!jpeg) throw new Error('PDF用の画像を作成できませんでした');
+          const bytes = buildPosterPdf(new Uint8Array(await jpeg.arrayBuffer()), canvas.width, canvas.height, posterSize);
+          preparedPdf = new File([bytes], posterPdfFilename(cup, posterSize), { type: 'application/pdf' });
+        } catch (e) {
+          console.error(e);
+          prepareFailed = true;
+        }
+      }
+      // canvasのメモリを解放する
+      canvas.width = 0;
+      canvas.height = 0;
+      if (token !== renderToken) return;
       revoke();
       currentBlob = blob;
       currentUrl = URL.createObjectURL(blob);
@@ -343,6 +416,9 @@ function posterDialog(cup, tid) {
       sheet.appendChild(printImg);
 
       saveBtn.disabled = false;
+      if (appleTouch && preparedPdf) { pdfFile = preparedPdf; pdfSize = posterSize; }
+      pdfFailed = appleTouch && prepareFailed;
+      // iPhone / iPad ではPDFができてから印刷ボタンを押せるようにする（作れなかったときは通常の印刷に切り替える）
       printBtn.disabled = false;
 
       if (navigator.canShare && typeof File !== 'undefined') {
@@ -384,17 +460,61 @@ function posterDialog(cup, tid) {
     }
   };
 
-  printBtn.onclick = async () => {
-    if (!currentUrl) return;
+  function downloadPdf(file) {
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    toast('余白なしのPDFを作成しました。開いたPDFから印刷してください');
+  }
+
+  async function printHtml() {
     ensurePrintStyle(posterSize);
     const img = $('print-sheet').querySelector('img');
     if (img?.decode) { try { await img.decode(); } catch { /* ignore */ } }
     window.print();
+  }
+
+  // iPhone / iPad は @page の余白指定を反映しないため、用意済みのPDFを共有メニューで渡す。
+  // navigator.share はタップの直後に同期的に呼ぶ（先に await すると共有が拒否されることがある）。
+  printBtn.onclick = () => {
+    if (!currentUrl) return;
+    if (appleTouch && pdfFile && pdfSize === posterSize) {
+      const file = pdfFile;
+      let canShare = false;
+      try { canShare = !!navigator.share && !!navigator.canShare?.({ files: [file] }); } catch { canShare = false; }
+      if (!canShare) { downloadPdf(file); return; }
+      let sharing;
+      try {
+        sharing = navigator.share({ files: [file], title: `${cup.name || 'カップ戦'} QRポスター（${getPosterSize(posterSize).label}）` });
+      } catch (e) {
+        if (e?.name !== 'AbortError') downloadPdf(file);
+        return;
+      }
+      Promise.resolve(sharing).catch(e => { if (e?.name !== 'AbortError') downloadPdf(file); });
+      return;
+    }
+    // iPhone / iPad でPDFを用意できなかったときも、通常の印刷で印刷できるようにする
+    if (appleTouch && pdfFailed) toast('余白なしPDFを作れなかったため、通常の印刷画面を開きます');
+    printHtml();
   };
 
   d.onclose = () => {
     d.className = '';
     d.onclose = null;
+    // 閉じたあとに古い描画結果やPDFを残さない
+    renderToken++;
+    pdfFile = null;
+    pdfSize = '';
+    currentBlob = null;
+    revoke();
+    $('print-sheet').innerHTML = '';
   };
   d.showModal();
   build(posterSize);
@@ -403,7 +523,7 @@ function posterDialog(cup, tid) {
 const actions = {
   date(id) { S.date = id; render(); },
   view(id) { S.view = id; try { localStorage.setItem('sc-result-view', id); } catch { /* 任意の記憶 */ } render(); },
-  'team-games'(id) { S.team = id; S.stage = ''; S.date = null; location.hash = `${S.tid}/games`; },
+  'team-games'(id) { S.team = id; S.stage = ''; S.date = null; location.hash = routeHash(viewMode, S.tid, 'games'); },
   match: matchDialog,
   async login() {
     try { await store.login(); }
@@ -415,10 +535,13 @@ const actions = {
   },
   logout: () => store.logout(),
   async share() {
-    const url = `${location.origin}${location.pathname}#${S.tid}/${S.tab}`;
+    // 共有するのは、公開向けの閲覧モードのURL
+    const url = `${location.origin}${location.pathname}${routeHash(true, S.tid, S.tab)}`;
     try { await navigator.clipboard.writeText(url); toast('URLをコピーしました'); } catch { toast(url); }
   },
   poster() {
+    // ポスター作成は、ほかの編集操作と同じ条件（編集モードで、Googleログイン済みの編集者）だけ
+    if (!canEdit()) return;
     if (S.T && S.tid) posterDialog(S.T, S.tid);
   },
 
@@ -493,7 +616,7 @@ const actions = {
     }, '<button type="button" class="btn danger" id="del">削除</button>');
     f.querySelector('#del').onclick = async () => {
       if (!await ask(`「${t.name}」を削除します。リーグ戦${mine.length}試合も削除され、元には戻せません。`, '削除する')) return;
-      save({ [`teams.${id}`]: DEL, ...drop(mine), ...clearRefs(r => r === `T:${id}`) }, 'チームを削除しました');
+      save({ [`teams.${id}`]: DEL, ...drop(mine), ...clearRefs(r => r === `T:${id}`), ...Object.fromEntries(L.list(S.T.matches).filter(m => m.ref === `T:${id}`).map(m => [`matches.${m.id}.ref`, DEL])) }, 'チームを削除しました');
       $('dlg').close();
     };
   },
@@ -547,11 +670,38 @@ const actions = {
     const used = L.list(T.matches).flatMap(m => m.k === 'b' ? [m.h, m.a] : []).filter(r => r?.startsWith('G:')).map(r => +r.split(':')[2]);
     const from = used.length ? Math.max(...used) + 1 : 1;
     const f = openDialog('トーナメントを作る', `${field('名前', 'name', bs.length ? `トーナメント${bs.length + 1}` : 'トーナメント', 'maxlength="30" required')}
-      <div class="two"><label>チーム数<select id="f-size" name="size">${[4, 8, 16].map(s => opt(s, `${s}チーム`, 4)).join('')}</select></label>
+      <label>形式<select id="f-fmt" name="fmt">${opt('normal', '通常のトーナメント（勝者だけが進む）')}${L.PLACE_PRESETS.map(([v, t]) => opt(v, `順位別：${t}`)).join('')}</select></label>
+      <div id="classic"><div class="two"><label>チーム数<select id="f-size" name="size">${[4, 8, 16].map(s => opt(s, `${s}チーム`, 4)).join('')}</select></label>
       ${field('最終順位の始まり', 'start', 1 + bs.reduce((s, b) => s + b.size, 0), 'type="number" inputmode="numeric" min="1" max="200"')}</div>
       <label class="check"><input type="checkbox" name="third" checked>3位決定戦を行う</label>
       ${n ? `<label>枠の自動配置<select id="f-from" name="from">${Array.from({ length: 8 }, (_, i) => opt(i + 1, `各グループ${i + 1}位から順に入れる`, from)).join('')}${opt(0, '自動で入れない', from)}</select></label>` : ''}
-      <div id="slots" class="score"></div>`, '作る', d => {
+      <div id="slots" class="score"></div></div>
+      <div id="place" hidden><p class="sub">リーグの順位と、前の試合の勝者・敗者から対戦相手が自動で入ります。組み合わせは作成後に試合を開いて変更できます。</p>
+      <div class="two">${field('試合日', 'pdate', S.T.start, 'type="date"')}${field('最初の開始', 'pfrom', '', 'type="time"')}</div>
+      <div class="two">${field('試合の間隔（分）', 'pstep', '30', 'type="number" inputmode="numeric" min="5" max="240"')}${field('コート（、で区切る）', 'pcourts', '', 'maxlength="40" placeholder="A、B、C"')}</div>
+      <p class="sub">開始時刻とコートを入れると、試合番号の順に時刻とコートを割り当てます。空欄なら後から試合ごとに設定できます。</p></div>`, '作る', d => {
+      if (d.fmt && d.fmt !== 'normal') {
+        if (!d.name.trim()) return '名前を入力してください';
+        if (!(+d.start >= 1 && +d.start <= 200)) return '最終順位の始まりは1〜200で入力してください';
+        const id = L.uid('b'), built = L.buildPlacement(T, id, d.fmt, +d.start);
+        if (built.error) return built.error;
+        const ms = Object.entries(built.matches).sort((x, y) => x[1].no - y[1].no);
+        const courts = [...new Set((d.pcourts || '').split(/[、,，\s]+/).map(s => s.trim()).filter(Boolean))];
+        if (d.pfrom && courts.length && !(+d.pstep >= 5)) return '間隔は5分以上で入力してください';
+        if (d.pfrom && courts.length) {
+          const [hh, mm] = d.pfrom.split(':').map(Number);
+          ms.forEach(([, m], i) => {
+            const t = hh * 60 + mm + Math.floor(i / courts.length) * +d.pstep;
+            m.date = d.pdate || '';
+            m.time = `${String(Math.floor(t / 60) % 24).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+            m.court = courts[i % courts.length];
+          });
+        } else if (d.pdate) ms.forEach(([, m]) => { m.date = d.pdate; });
+        const p = { [`brackets.${id}`]: { name: d.name.trim(), size: built.size, start: +d.start, order: Date.now(), fmt: 'place', preset: d.fmt } };
+        for (const [mid, m] of ms) p[`matches.${mid}`] = m;
+        save(p, '順位別トーナメントを作りました');
+        return;
+      }
       const size = +d.size, slots = Array.from({ length: size }, (_, i) => d[`s${i}`]);
       if (!d.name.trim()) return '名前を入力してください';
       if (!(+d.start >= 1 && +d.start <= 200)) return '最終順位の始まりは1〜200で入力してください';
@@ -567,6 +717,17 @@ const actions = {
       f.querySelector('#slots').innerHTML = Array.from({ length: size / 2 }, (_, i) => `<div class="field"><span>試合${i + 1}</span><div class="two">${[0, 1].map(k => `<select name="s${i * 2 + k}" aria-label="試合${i + 1}の${k ? '下' : '上'}">${refOptions(slots[i * 2 + k])}</select>`).join('')}</div></div>`).join('');
     };
     f.size.onchange = fill; if (f.from) f.from.onchange = fill; fill();
+    const fmt = f.querySelector('#f-fmt');
+    fmt.onchange = () => {
+      const place = fmt.value !== 'normal';
+      f.querySelector('#classic').hidden = place;
+      f.querySelector('#place').hidden = !place;
+      const names = { same: '順位決定戦', 'cw-upper': '上位トーナメント', 'cw-lower': '下位トーナメント', quad: '順位別トーナメント' };
+      if (place) {
+        f.name.value = names[fmt.value];
+        if (fmt.value === 'cw-lower') f.start.value = 9;
+      }
+    };
   },
 
   'edit-bracket'(id) {
@@ -587,9 +748,13 @@ const actions = {
 
 // ---------- 起動 ----------
 
+// 閲覧モードでは、編集用の操作はボタンが表示されていなくても実行しない
+const EDIT_ACTIONS = new Set(['match', 'login', 'logout', 'poster', 'cup-info', 'group', 'add-teams', 'team', 'add-match', 'robin', 'bracket', 'edit-bracket']);
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
-  if (b) actions[b.dataset.act](b.dataset.id);
+  if (!b) return;
+  if (viewMode && EDIT_ACTIONS.has(b.dataset.act)) return;
+  actions[b.dataset.act](b.dataset.id);
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'q-stage') S.stage = e.target.value;
@@ -599,7 +764,8 @@ document.addEventListener('change', e => {
 });
 
 function route() {
-  const [tid, tab] = location.hash.slice(1).split('/');
+  const { view, tid, tab } = parseRoute(location.hash);
+  if (view !== viewMode) { viewMode = view; $('dlg').close(); $('ask').close(); }
   S.tab = views[tab] ? tab : 'games';
   if (tid !== (S.tid || '')) {
     stop(); stop = () => {};
@@ -630,6 +796,8 @@ try {
   store = await createStore();
   store.onAuth(a => {
     S.auth = a;
+    // ログアウトなどで編集できなくなったら、開いているQRポスターを閉じる
+    if (!canEdit() && $('dlg').open && $('dlg').classList.contains('poster-dlg')) $('dlg').close();
     if (a.error) toast('ログイン状態を確認できませんでした。電波の状態を確認してください');
     render();
   });

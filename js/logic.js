@@ -200,6 +200,17 @@ export function finalRanks(T, R = resolver(T)) {
   }
   for (const b of brackets) {
     const ms = bracketMatches(T, b.id), start = b.start || 1;
+    if (isPlace(b)) {
+      // 順位別トーナメント：順位が決まる試合ごとに、勝者・敗者の順位を入れる
+      for (const m of ms) {
+        if (!m.pw) continue;
+        const o = R.outcome(m.id);
+        for (const [rank, s] of [[m.pw, o?.win], [m.pl, o?.lose]]) {
+          if (!s?.bye) out.push({ rank, tie: false, id: s?.id || null, label: s?.label || '未定', src: m.rn || b.name });
+        }
+      }
+      continue;
+    }
     const hasThird = ms.some(m => m.third);
     const put = (rank, s, tie) => {
       if (!s?.bye) out.push({ rank: start + rank - 1, tie, id: s?.id || null, label: s?.label || '未定', src: b.name });
@@ -295,4 +306,143 @@ export function sample(day1, day2) {
     Object.assign(T.matches, ms);
   });
   return T;
+}
+
+// ---------- 閲覧モードと編集モードのURL ----------
+// 編集モード（従来のURL）: #<カップ戦ID>/<タブ>
+// 閲覧モード（公開用・編集不可）: #v または #v/<カップ戦ID>/<タブ>
+export const VIEW_PREFIX = 'v';
+
+export function parseRoute(hash) {
+  const parts = String(hash || '').replace(/^#/, '').split('/');
+  const view = parts[0] === VIEW_PREFIX;
+  const rest = view ? parts.slice(1) : parts;
+  let tid = rest[0] || '';
+  try { tid = decodeURIComponent(tid); } catch { /* そのまま使う */ }
+  return { view, tid, tab: rest[1] || '' };
+}
+
+// 画面内リンク用のハッシュ。閲覧モードでは必ず v/ を付けて、閲覧モードのまま移動する
+export function routeHash(view, tid = '', tab = '') {
+  const segs = view ? [VIEW_PREFIX] : [];
+  if (tid) segs.push(encodeURIComponent(tid), tab || 'games');
+  return segs.length ? '#' + segs.join('/') : '';
+}
+
+// 編集操作（登録・編集・削除・QRポスター作成）ができるのは、編集モードで、Googleログイン済みの編集者だけ
+export function canEditInMode(viewMode, admin) {
+  return !viewMode && !!admin;
+}
+
+// ---------- 順位別トーナメント ----------
+//
+// 順位別トーナメント（brackets[id].fmt === 'place'）は、試合ごとに
+//   rn: 試合の呼び名（例「5・6位決定戦」）
+//   pw / pl: 勝者と敗者に決まる最終順位（順位が決まらない試合では付けない）
+// を持つ。従来の4/8/16チームのトーナメントには fmt がなく、計算も表示も変わらない。
+
+export const isPlace = b => b?.fmt === 'place';
+
+export const PLACE_PRESETS = [
+  ['same', '同じ順位どうしの順位決定戦（2リーグ：1位どうし、2位どうし…）'],
+  ['cw-upper', '8チーム・5〜8位も決定（CITY WORLD 上位）'],
+  ['cw-lower', '8チーム下位・9〜16位を決定（CITY WORLD 下位）'],
+  ['quad', '4リーグ×4チーム・24試合で1〜16位を決定'],
+];
+
+// グループ名の頭の文字（Aリーグ → A）。英字がなければ並び順で A, B, C…
+export function groupLetters(T) {
+  return list(T.groups).map((g, i) => {
+    const m = String(g.name || '').normalize('NFKC').match(/[A-Za-z]/);
+    return { id: g.id, name: g.name, letter: m ? m[0].toUpperCase() : String.fromCharCode(65 + i), n: list(T.teams).filter(t => t.g === g.id).length };
+  });
+}
+
+// 順位決定戦の組み合わせを作る。戻り値は { matches } または { error }
+// start は最終順位の始まり（下位トーナメントなら 9）
+export function buildPlacement(T, bid, preset, start = 1) {
+  const gs = groupLetters(T);
+  const G = (gi, r) => gs[gi] ? `G:${gs[gi].id}:${r}` : '';
+  const out = {};
+  let no = 1;
+  const add = (rn, h, a, pw, pl) => {
+    const id = uid('m');
+    out[id] = { k: 'b', b: bid, no: no++, rn, h, a, ...(pw ? { pw, pl } : {}) };
+    return id;
+  };
+  const S = start;
+  if (preset === 'same') {
+    if (gs.length < 2) return { error: 'リーグ（グループ）が2つ以上必要です' };
+    const max = Math.max(...gs.map(g => g.n));
+    for (let r = 1; r <= max; r++) {
+      const has = gs.map((g, i) => i).filter(i => gs[i].n >= r);
+      for (let k = 0; k + 1 < has.length; k += 2) {
+        const [x, y] = [has[k], has[k + 1]];
+        // 2リーグなら 1位どうしが1・2位、2位どうしが3・4位…
+        const base = S + (r - 1) * (has.length - (has.length % 2)) + k * 2;
+        add(`${r}位決定戦`, G(x, r), G(y, r), base, base + 1);
+      }
+    }
+    if (!no || no === 1) return { error: '順位決定戦を作れる組み合わせがありません' };
+    return { matches: out, size: Object.keys(out).length * 2 };
+  }
+  if (preset === 'cw-upper' || preset === 'cw-lower') {
+    if (gs.length < 4) return { error: 'リーグ（グループ）が4つ必要です' };
+    const lower = preset === 'cw-lower';
+    const first = lower
+      ? [[G(0, 3), G(1, 4)], [G(2, 3), G(3, 4)], [G(0, 4), G(1, 3)], [G(2, 4), G(3, 3)]]
+      : [[G(0, 1), G(1, 2)], [G(0, 2), G(1, 1)], [G(2, 1), G(3, 2)], [G(2, 2), G(3, 1)]];
+    const q = first.map(([h, a], i) => add('1回戦', h, a));
+    const tag = lower ? '下位' : '上位';
+    // 上位は①と③、②と④の勝者・敗者どうし。下位（写真2）は⑨と⑩、⑪と⑫の勝者・敗者どうし
+    const [x, y] = lower ? [1, 2] : [2, 1];
+    const w1 = add(`${tag} 勝者戦`, `W:${q[0]}`, `W:${q[x]}`);
+    const w2 = add(`${tag} 勝者戦`, `W:${q[y]}`, `W:${q[3]}`);
+    const l1 = add(`${tag} 敗者戦`, `L:${q[0]}`, `L:${q[x]}`);
+    const l2 = add(`${tag} 敗者戦`, `L:${q[y]}`, `L:${q[3]}`);
+    add(`${S}・${S + 1}位決定戦`, `W:${w1}`, `W:${w2}`, S, S + 1);
+    add(`${S + 2}・${S + 3}位決定戦`, `L:${w1}`, `L:${w2}`, S + 2, S + 3);
+    add(`${S + 4}・${S + 5}位決定戦`, `W:${l1}`, `W:${l2}`, S + 4, S + 5);
+    add(`${S + 6}・${S + 7}位決定戦`, `L:${l1}`, `L:${l2}`, S + 6, S + 7);
+    return { matches: out, size: 8 };
+  }
+  if (preset === 'quad') {
+    if (gs.length < 4) return { error: 'リーグ（グループ）が4つ必要です' };
+    // 写真4・5の「順位別トーナメント」と同じ試合番号・組み合わせ
+    const m = {};
+    m[1] = add('9〜16位 1回戦', G(0, 3), G(1, 4));   // A3 vs B4
+    m[2] = add('9〜16位 1回戦', G(2, 3), G(3, 4));   // C3 vs D4
+    m[3] = add('9〜16位 1回戦', G(1, 3), G(0, 4));   // B3 vs A4
+    m[4] = add('1〜8位 1回戦', G(0, 1), G(1, 2));    // A1 vs B2
+    m[5] = add('1〜8位 1回戦', G(2, 1), G(3, 2));    // C1 vs D2
+    m[6] = add('9〜16位 1回戦', G(3, 3), G(2, 4));   // D3 vs C4
+    m[7] = add('1〜8位 1回戦', G(1, 1), G(0, 2));    // B1 vs A2
+    m[8] = add('1〜8位 1回戦', G(3, 1), G(2, 2));    // D1 vs C2
+    m[9] = add('13〜16位 準決勝', `L:${m[1]}`, `L:${m[2]}`);
+    m[10] = add('9〜12位 準決勝', `W:${m[1]}`, `W:${m[2]}`);
+    m[11] = add('9〜12位 準決勝', `W:${m[3]}`, `W:${m[6]}`);
+    m[12] = add('13〜16位 準決勝', `L:${m[3]}`, `L:${m[6]}`);
+    m[13] = add('1〜4位 準決勝', `W:${m[4]}`, `W:${m[5]}`);
+    m[14] = add('5〜8位 準決勝', `L:${m[4]}`, `L:${m[5]}`);
+    m[15] = add('5〜8位 準決勝', `L:${m[7]}`, `L:${m[8]}`);
+    m[16] = add('1〜4位 準決勝', `W:${m[7]}`, `W:${m[8]}`);
+    add(`${S + 12}・${S + 13}位決定戦`, `W:${m[9]}`, `W:${m[12]}`, S + 12, S + 13);
+    add(`${S + 14}・${S + 15}位決定戦`, `L:${m[9]}`, `L:${m[12]}`, S + 14, S + 15);
+    add(`${S + 8}・${S + 9}位決定戦`, `W:${m[10]}`, `W:${m[11]}`, S + 8, S + 9);
+    add(`${S + 10}・${S + 11}位決定戦`, `L:${m[10]}`, `L:${m[11]}`, S + 10, S + 11);
+    add(`${S + 6}・${S + 7}位決定戦`, `L:${m[14]}`, `L:${m[15]}`, S + 6, S + 7);
+    add(`${S}・${S + 1}位決定戦（決勝）`, `W:${m[13]}`, `W:${m[16]}`, S, S + 1);
+    add(`${S + 2}・${S + 3}位決定戦`, `L:${m[13]}`, `L:${m[16]}`, S + 2, S + 3);
+    add(`${S + 4}・${S + 5}位決定戦`, `W:${m[14]}`, `W:${m[15]}`, S + 4, S + 5);
+    return { matches: out, size: 16 };
+  }
+  return { error: '形式を選んでください' };
+}
+
+// 審判の表示名。T:チームid / S:枠（A1など） / それ以外は入力した文字そのまま
+export function refereeLabel(T, ref) {
+  if (!ref) return '';
+  if (ref.startsWith('T:')) return T.teams?.[ref.slice(2)]?.name || '';
+  if (ref.startsWith('S:')) return ref.slice(2);
+  return ref;
 }

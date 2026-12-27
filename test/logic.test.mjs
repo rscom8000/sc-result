@@ -120,3 +120,29 @@ test('見本大会は全枠が決まる', () => {
     for (const m of L.bracketMatches(T, b).filter(m => m.r === 0))
       assert.ok(R.side(m.h).id && R.side(m.a).id);
 });
+
+test('parseRouteは閲覧モード(#v/...)と編集モード(従来のURL)を区別する', () => {
+  assert.deepEqual(L.parseRoute('#c123abc/games'), { view: false, tid: 'c123abc', tab: 'games' });
+  assert.deepEqual(L.parseRoute(''), { view: false, tid: '', tab: '' });
+  assert.deepEqual(L.parseRoute('#v'), { view: true, tid: '', tab: '' });
+  assert.deepEqual(L.parseRoute('#v/c123abc/league'), { view: true, tid: 'c123abc', tab: 'league' });
+  assert.deepEqual(L.parseRoute('#v/c123abc'), { view: true, tid: 'c123abc', tab: '' });
+});
+
+test('routeHashは閲覧モード内の移動でも閲覧モードのURLを保つ', () => {
+  assert.equal(L.routeHash(false, 'c123abc', 'games'), '#c123abc/games');
+  assert.equal(L.routeHash(false), '');
+  assert.equal(L.routeHash(true), '#v');
+  assert.equal(L.routeHash(true, 'c123abc', 'cup'), '#v/c123abc/cup');
+  assert.equal(L.routeHash(true, 'c123abc'), '#v/c123abc/games');
+  for (const h of [L.routeHash(true), L.routeHash(true, "c1", "teams"), L.routeHash(false, 'c1', 'teams')]) {
+    assert.equal(L.parseRoute(h).view, h.startsWith('#v'));
+  }
+});
+
+test('canEditInModeは編集モードで編集者のときだけ許可する（QRポスター作成も同じ条件）', () => {
+  assert.equal(L.canEditInMode(false, true), true);
+  assert.equal(L.canEditInMode(false, false), false);
+  assert.equal(L.canEditInMode(true, true), false);
+  assert.equal(L.canEditInMode(true, false), false);
+});
