@@ -108,17 +108,30 @@ test('6チームなら上位2枠が不戦勝で進む', () => {
 });
 
 test('2グループの自動配置は初戦で同じグループが当たらない', () => {
-  const T = L.sample('2026-12-26', '2026-12-27');
+  // テスト用：2グループ×4チーム
+  const T = { groups: { ga: { name: 'Aグループ', order: 1 }, gb: { name: 'Bグループ', order: 2 } }, teams: {}, brackets: {}, matches: {} };
+  for (let i = 1; i <= 8; i++) T.teams['t' + i] = { name: 'チーム' + i, g: i <= 4 ? 'ga' : 'gb', order: i };
   const s = L.autoSlots(T, 8, 1);
   for (let i = 0; i < 8; i += 2) assert.notEqual(s[i].split(':')[1], s[i + 1].split(':')[1]);
   assert.deepEqual(L.autoSlots(T, 4, 1), ['G:ga:1', 'G:gb:2', 'G:gb:1', 'G:ga:2']);
 });
 
-test('見本大会は全枠が決まる', () => {
-  const T = L.sample('2026-12-26', '2026-12-27'), R = L.resolver(T);
-  for (const b of ['b1', 'b2'])
-    for (const m of L.bracketMatches(T, b).filter(m => m.r === 0))
-      assert.ok(R.side(m.h).id && R.side(m.a).id);
+test('テスト用のカップ戦（4リーグ）はリーグ終了後に順位別トーナメントの初戦がすべて決まる', async () => {
+  const { TEST_TOURNAMENTS } = await import('../js/testdata.js');
+  const T = TEST_TOURNAMENTS.quad, R = L.resolver(T);
+  const first = L.list(T.matches).filter(m => m.k === 'b' && [m.h, m.a].some(x => (x || '').startsWith('G:')));
+  assert.equal(first.length, 8);
+  for (const m of first) assert.ok(R.side(m.h).id && R.side(m.a).id);
+});
+
+test('テスト用のカップ戦は2件で、日付はどちらも2026-12-27', async () => {
+  const { TEST_TOURNAMENTS } = await import('../js/testdata.js');
+  const cups = Object.values(TEST_TOURNAMENTS);
+  assert.equal(cups.length, 2);
+  for (const c of cups) assert.deepEqual([c.start, c.end], ['2026-12-27', '2026-12-27']);
+  assert.equal(TEST_TOURNAMENTS.quad.name, 'リフレカップ（4リーグ）');
+  assert.ok(L.list(TEST_TOURNAMENTS.quad.matches).filter(m => m.k === 'b').every(m => m.ref === '当該'));
+  assert.ok(L.list(TEST_TOURNAMENTS.refre.matches).filter(m => m.k === 'b').every(m => m.ref === '当該'));
 });
 
 test('parseRouteは閲覧モード(#v/...)と編集モード(従来のURL)を区別する', () => {

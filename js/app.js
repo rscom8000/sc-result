@@ -1,6 +1,7 @@
 import * as L from './logic.js';
 import { parseRoute, routeHash } from './logic.js';
 import { createStore, DEL } from './store.js';
+import { TEST_TOURNAMENTS, planSampleReplacement } from './testdata.js';
 import { POSTER_SIZES, getPosterSize, posterFilename, posterPdfFilename, printPageCss, loadImage, renderPosterCanvas, isAppleTouchDevice, buildPosterPdf } from './poster.js';
 
 const $ = id => document.getElementById(id);
@@ -171,9 +172,11 @@ const views = {
 
 function home() {
   const cups = Object.entries(S.index || {}).sort((a, b) => (b[1].start || '').localeCompare(a[1].start || ''));
+  const swap = canEdit() && store?.mode === 'firebase' && S.index && planSampleReplacement(S.index).show;
   return `${canEdit() ? '<div class="bar"><button class="btn main" data-act="cup-info" data-id="new">カップ戦を追加</button></div>' : ''}
+    ${swap ? '<div class="bar"><button class="btn" data-act="swap-testdata">見本をテストデータに入れ替える</button></div>' : ''}
     ${S.index === null ? '<p class="empty">読み込んでいます…</p>' : cups.length
-      ? `<ul class="cups">${cups.map(([id, c]) => `<li><a href="${esc(routeHash(viewMode, id, 'games'))}"><strong>${esc(c.name)}</strong><span class="sub">${esc(meta(c))}</span></a></li>`).join('')}</ul>`
+      ? `<ul class="cups">${cups.map(([id, c]) => `<li><a href="${esc(routeHash(viewMode, id, 'games'))}"><strong>${esc(c.name)}</strong><span class="sub">${esc(meta(c))}</span></a>${canEdit() ? `<button class="cup-del" data-act="cup-del" data-id="${esc(id)}" aria-label="「${esc(c.name)}」を削除">削除</button>` : ''}</li>`).join('')}</ul>`
       : '<p class="empty">まだカップ戦がありません。</p>'}`;
 }
 const meta = c => [c.start && day(c.start) + (c.end && c.end !== c.start ? `〜${day(c.end)}` : ''), c.venue, c.category].filter(Boolean).join(' / ');
@@ -191,7 +194,7 @@ function render() {
   const authBtn = `<span class="brand-actions">${modeBadge}${!viewMode && store?.mode === 'firebase' ? `<button data-act="${user ? 'logout' : 'login'}">${user ? 'ログアウト' : 'Googleでログイン'}</button>` : ''}</span>`;
   headEl.innerHTML = S.tid
     ? `${notices}<div class="head-in"><div class="brand"><a href="${routeHash(viewMode) || '#'}"><img class="brand-mark" src="logo.png" alt="" width="28" height="32"><span>← カップ戦一覧</span></a>${authBtn}</div>
-    <h1>${esc(T?.name || 'カップ戦')}</h1><div class="head-sub"><p class="meta">${esc(T ? meta(T) : '')}</p>${T && canEdit() ? '<button class="head-poster-btn" data-act="poster">QRポスター</button>' : ''}</div></div>`
+    <h1>${esc(T?.name || 'カップ戦')}</h1><div class="head-sub"><p class="meta">${esc(T ? meta(T) : '')}</p>${T && canEdit() ? '<span class="head-actions"><button class="head-poster-btn" data-act="poster">QRポスター</button><button class="head-poster-btn" data-act="cup-info">カップ戦の設定</button></span>' : ''}</div></div>`
     : `${notices}<div class="hero"><div class="head-in"><div class="brand"><a href="${routeHash(viewMode) || '#'}">TEAM リフレSC</a>${authBtn}</div>
     <div class="hero-body"><div class="hero-visual"><img class="hero-emblem" src="logo.png" alt="TOCHIGI re-F-re 2004 SOCCER CLUB エンブレム" width="112" height="126"></div><div class="hero-copy"><p class="motto">RISE TO THE CHALLENGE</p><h1>${esc(APP)}</h1><p class="meta">リーグ戦・トーナメント戦の日程と結果</p></div></div></div></div>`;
   $('tabs').innerHTML = T ? `<div data-keep="tabs">${TABS.map(([k, n]) => `<a href="${esc(routeHash(viewMode, S.tid, k))}"${k === S.tab ? ' aria-current="page"' : ''}>${n}</a>`).join('')}</div>` : '';
@@ -571,6 +574,25 @@ const actions = {
     };
   },
 
+  // カップ戦一覧からの削除。カップ戦の設定にある削除と同じ確認文を使う
+  async 'cup-del'(id) {
+    if (!canEdit() || !S.index?.[id]) return;
+    if (!await ask(`「${S.index[id].name}」のチーム・試合・結果をすべて削除します。元には戻せません。`, 'カップ戦を削除する')) return;
+    commit(store.remove(id), 'カップ戦を削除しました');
+  },
+
+  // 公開中の見本カップ戦を、テスト用のカップ戦2件に入れ替える（編集モードでログインした編集者だけ）
+  async 'swap-testdata'() {
+    if (!canEdit() || store?.mode !== 'firebase' || !S.index) return;
+    const plan = planSampleReplacement(S.index);
+    if (!plan.show) return;
+    if (!await ask('公開中の見本のカップ戦を削除し、テスト用のカップ戦2件（第10回 re-Fre Cup U12 ≪2026≫、リフレカップ（4リーグ））を登録します。ほかのカップ戦はそのまま残ります。', '入れ替える')) return;
+    commit((async () => {
+      for (const { id, key } of plan.create) await store.create(id, TEST_TOURNAMENTS[key]);
+      for (const id of plan.remove) await store.remove(id);
+    })(), '見本をテストデータに入れ替えました');
+  },
+
   group(id) {
     const g = id && S.T.groups[id], n = L.list(S.T.groups).length;
     const f = openDialog(g ? 'グループの変更' : 'グループを作る', field('グループ名', 'name', g ? g.name : `${String.fromCharCode(65 + n % 26)}グループ`, 'maxlength="20" required'), '保存', d => {
@@ -579,10 +601,9 @@ const actions = {
       save(g ? { [`groups.${id}.name`]: name } : { [`groups.${L.uid('g')}`]: { name, order: Date.now() } });
     }, g ? '<button type="button" class="btn danger" id="del">削除</button>' : '');
     if (g) f.querySelector('#del').onclick = async () => {
-      const ms = L.groupMatches(S.T, id);
-      if (!await ask(`「${g.name}」を削除します。このグループの試合${ms.length}件も削除され、元には戻せません。チームは残ります。`, '削除する')) return;
-      const p = { [`groups.${id}`]: DEL, ...drop(ms), ...clearRefs(r => r.startsWith(`G:${id}:`)) };
-      for (const t of L.list(S.T.teams)) if (t.g === id) p[`teams.${t.id}.g`] = '';
+      const plan = L.planGroupDeletion(S.T, id);
+      if (!await ask(`「${g.name}」を削除します。このグループの${plan.teams.length}チームと試合${plan.matches.length}件もすべて削除され、元には戻せません。`, '削除する')) return;
+      const p = Object.fromEntries(Object.entries(plan.patch).map(([k, v]) => [k, v === null ? DEL : v]));
       save(p, 'グループを削除しました');
       $('dlg').close();
     };
@@ -749,7 +770,7 @@ const actions = {
 // ---------- 起動 ----------
 
 // 閲覧モードでは、編集用の操作はボタンが表示されていなくても実行しない
-const EDIT_ACTIONS = new Set(['match', 'login', 'logout', 'poster', 'cup-info', 'group', 'add-teams', 'team', 'add-match', 'robin', 'bracket', 'edit-bracket']);
+const EDIT_ACTIONS = new Set(['match', 'login', 'logout', 'poster', 'cup-info', 'cup-del', 'swap-testdata', 'group', 'add-teams', 'team', 'add-match', 'robin', 'bracket', 'edit-bracket']);
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (!b) return;

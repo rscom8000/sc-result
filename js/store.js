@@ -7,7 +7,7 @@
 // update の patch は { 'matches.m1.hs': 3, 'teams.t1': DEL } のような「場所: 値」の形
 
 import { firebaseConfig } from './firebase-config.js';
-import { sample } from './logic.js';
+import { TEST_TOURNAMENTS } from './testdata.js';
 
 export const DEL = Symbol('delete');
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/';
@@ -20,12 +20,9 @@ export const createStore = () => firebaseConfig ? firebaseStore(firebaseConfig) 
 function demoStore() {
   const KEY = 'sc-result-demo';
   let db, tellIndex = () => {}, tellDoc = () => {};
-  try { db = JSON.parse(localStorage.getItem(KEY)); } catch { /* 保存できない環境では毎回見本から始める */ }
-  if (!db) {
-    const d = n => { const x = new Date(); x.setDate(x.getDate() + n); return x.toLocaleDateString('sv-SE'); };
-    db = { mihon: sample(d(-1), d(0)) };
-  }
+  try { db = JSON.parse(localStorage.getItem(KEY)); } catch { /* 保存できない環境では毎回テスト用のカップ戦から始める */ }
   const copy = x => JSON.parse(JSON.stringify(x));
+  if (!db) db = copy(TEST_TOURNAMENTS);
   const index = () => Object.fromEntries(Object.entries(db).map(([id, t]) => [id, pick(t)]));
   const save = async () => {
     try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* 同上 */ }

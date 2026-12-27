@@ -277,36 +277,8 @@ export function assignTimes(T, pairs, { date, from, last, step, courts }) {
   return { placed: out, rest: queue };
 }
 
-// ---------- 見本大会（チームはすべて架空） ----------
-
+// チームの色の候補
 export const COLORS = ['#d7263d', '#1b6ca8', '#f2b705', '#2e8b57', '#7b3fa0', '#e8731a', '#17a2a2', '#5b4636', '#c2185b', '#3d4f9f', '#8aa61d', '#4a4a4a'];
-
-export function sample(day1, day2) {
-  const names = ['そらいろFC（見本）', 'こだまSC（見本）', 'やまびこキッズ（見本）', 'いなずまJr（見本）',
-    'つばめFC（見本）', 'ほしぞらSC（見本）', 'かざぐるまFC（見本）', 'なみのりSC（見本）'];
-  const T = {
-    name: 'リフレカップ20261227', start: day1, end: day2, venue: '見本グラウンド', category: 'U-11',
-    win: 3, draw: 1, loss: 0,
-    groups: { ga: { name: 'Aグループ', order: 1 }, gb: { name: 'Bグループ', order: 2 } },
-    teams: {}, brackets: {}, matches: {},
-  };
-  names.forEach((name, i) => { T.teams[`t${i + 1}`] = { name, color: COLORS[i], g: i < 4 ? 'ga' : 'gb', order: i + 1 }; });
-  const scores = { ga: [[2, 1], [0, 0], [3, 1], [1, 2], [2, 2], [4, 0]], gb: [[1, 0], [2, 3], [1, 1], [0, 2], [3, 0], [2, 1]] };
-  for (const [g, from] of [['ga', '09:00'], ['gb', '09:40']]) {
-    assignTimes(T, missingPairs(T, g), { date: day1, from, last: '18:00', step: 80, courts: ['1', '2'] }).placed
-      .forEach((p, i) => {
-        T.matches[`${g}m${i}`] = { k: 'g', g, h: `T:${p.h}`, a: `T:${p.a}`, date: p.date, time: p.time, court: p.court, hs: scores[g][i][0], as: scores[g][i][1] };
-      });
-  }
-  [['b1', '1位トーナメント', 1, 1, '09:00'], ['b2', '2位トーナメント', 3, 5, '09:40']].forEach(([id, name, rank, start, time], n) => {
-    T.brackets[id] = { name, size: 4, start, order: n + 1 };
-    const ms = buildBracket(id, 4, true, autoSlots(T, 4, rank));
-    Object.values(ms).forEach(m => Object.assign(m, { date: day2, time: m.r ? (n ? '12:20' : '11:40') : time, court: String(m.i + 1) }));
-    if (!n) Object.values(ms).filter(m => m.r === 0).forEach((m, i) => Object.assign(m, i ? { hs: 1, as: 1, hp: 4, ap: 3 } : { hs: 2, as: 0 }));
-    Object.assign(T.matches, ms);
-  });
-  return T;
-}
 
 // ---------- 閲覧モードと編集モードのURL ----------
 // 編集モード（従来のURL）: #<カップ戦ID>/<タブ>
@@ -445,4 +417,66 @@ export function refereeLabel(T, ref) {
   if (ref.startsWith('T:')) return T.teams?.[ref.slice(2)]?.name || '';
   if (ref.startsWith('S:')) return ref.slice(2);
   return ref;
+}
+
+// ---------- グループの削除 ----------
+//
+// グループを削除すると、そのグループのチームと、そのグループのリーグ戦・それらのチームが出るリーグ戦をすべて削除する。
+// 残る試合については、削除するチームを指す T:チームid の枠を「未定」に、削除するグループの G:グループid:順位 の枠を「未定」にし、
+// 削除するチームが審判（ref が T:チームid）なら審判を外す。
+// 審判の枠 S:A1 などはグループのidではなく文字（groupLetters）で決まるため、削除後に同じ文字が
+// 別のグループを指すようになる場合や、どのグループの文字でもなくなる場合は審判を外す。
+// 削除前から同じ文字のグループが複数あるときは、どのグループの枠か決められないので残す（ambiguousSlots で知らせる）。
+//
+// 戻り値: { patch, teams, matches, ambiguousSlots }
+//   patch は { 'teams.t1': null, 'matches.m1.h': '' } のような形。null は削除（呼び出し側で DEL に置き換える）
+const slotLetter = ref => {
+  const m = /^S:([A-Z])\d+$/.exec(ref || '');
+  return m ? m[1] : null;
+};
+
+export function planGroupDeletion(T, gid) {
+  const patch = {}, ambiguousSlots = [];
+  if (!T.groups?.[gid]) return { patch, teams: [], matches: [], ambiguousSlots };
+  const teams = list(T.teams).filter(t => t.g === gid).map(t => t.id);
+  const inGroup = new Set(teams);
+  const teamRef = ref => (ref || '').startsWith('T:') && inGroup.has(ref.slice(2));
+  const all = list(T.matches);
+  const dropped = all.filter(m => m.k === 'g' && (m.g === gid || teamRef(m.h) || teamRef(m.a)));
+  const dropIds = new Set(dropped.map(m => m.id));
+
+  patch['groups.' + gid] = null;
+  for (const id of teams) patch['teams.' + id] = null;
+  for (const m of dropped) patch['matches.' + m.id] = null;
+
+  // 削除後のグループの文字
+  const groupsAfter = { ...T.groups };
+  delete groupsAfter[gid];
+  const before = groupLetters(T), after = groupLetters({ ...T, groups: groupsAfter });
+  const owners = (gs, letter) => gs.filter(g => g.letter === letter).map(g => g.id);
+  const clearSlot = ref => {
+    const letter = slotLetter(ref);
+    if (!letter) return false;
+    const was = owners(before, letter);
+    if (!was.length) return false;
+    if (was.length > 1) {
+      if (was.includes(gid) && !ambiguousSlots.includes(letter)) ambiguousSlots.push(letter);
+      return false;
+    }
+    if (was[0] === gid) return true; // 持ち主のグループが消えた（残った文字はなくなるか別のグループのもの）
+    // 持ち主が残っていても、並び順が変わって文字がずれたら外す
+    return after.find(g => g.id === was[0])?.letter !== letter;
+  };
+
+  for (const m of all) {
+    if (dropIds.has(m.id)) continue; // 削除する試合には項目の変更を書かない
+    if (m.k === 'b') {
+      for (const k of ['h', 'a']) {
+        const r = m[k] || '';
+        if (teamRef(r) || r.startsWith('G:' + gid + ':')) patch['matches.' + m.id + '.' + k] = '';
+      }
+    }
+    if (m.ref && (teamRef(m.ref) || clearSlot(m.ref))) patch['matches.' + m.id + '.ref'] = null;
+  }
+  return { patch, teams, matches: dropped.map(m => m.id), ambiguousSlots };
 }

@@ -294,3 +294,13 @@ dialog.poster-dlg { width: min(560px, calc(100vw - 24px)); }
 @media (max-width: 699px) { .grid-hint { display: block; } }
 
 .grid { border-collapse: separate; border-spacing: 0; }
+
+/* カップ戦一覧の削除ボタン（編集モードでログインした編集者だけ） */
+.cups li { display: flex; align-items: stretch; gap: 8px; }
+.cups li > a { flex: 1; min-width: 0; }
+.cups li > a .sub { overflow-wrap: anywhere; word-break: auto-phrase; }
+.cup-del { flex: none; align-self: center; min-height: 44px; min-width: 52px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--red-text); font-size: 14px; font-weight: 700; cursor: pointer; }
+.cup-del:hover { border-color: var(--red-text); }
+
+/* 大会画面ヘッダーの操作ボタン */
+.head-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
