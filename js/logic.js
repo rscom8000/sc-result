@@ -480,3 +480,46 @@ export function planGroupDeletion(T, gid) {
   }
   return { patch, teams, matches: dropped.map(m => m.id), ambiguousSlots };
 }
+
+// ---------- 試合形式とルール備考 ----------
+//
+// 任意の設定。未設定なら何も表示せず、これまでのカップ戦の見た目は変わらない。
+//   予選（リーグ）: T.leaguePlay = { kind: 'one', min } または { kind: 'half', min, brk }、T.leagueRules = ルール備考
+//   トーナメント:   brackets[id].play と brackets[id].rules（同じ形）
+// 表示だけに使い、順位やトーナメントの計算には使わない。
+
+export const PLAY_MINUTES = [10, 12, 15, 20, 25, 30];
+export const PLAY_BREAKS = [3, 5, 10];
+export const RULES_MAX = 500;
+const PLAY_MIN_LIMIT = 120, BREAK_LIMIT = 60;
+
+// 入力（kind: '' | 'one' | 'half'、分数は文字列）を確かめる。戻り値は { value } または { error }
+// value は保存する形。未設定なら null
+export function parsePlayFormat(kind, min, brk) {
+  if (!kind) return { value: null };
+  if (kind !== 'one' && kind !== 'half') return { error: '試合形式を選んでください' };
+  const m = String(min ?? '').trim();
+  if (!/^\d{1,3}$/.test(m) || +m < 1 || +m > PLAY_MIN_LIMIT) return { error: `試合時間は1〜${PLAY_MIN_LIMIT}分で入力してください` };
+  if (kind === 'one') return { value: { kind: 'one', min: +m } };
+  const b = String(brk ?? '').trim();
+  if (!/^\d{1,2}$/.test(b) || +b > BREAK_LIMIT) return { error: `休憩は0〜${BREAK_LIMIT}分で入力してください` };
+  return { value: { kind: 'half', min: +m, brk: +b } };
+}
+
+// 表示用の文字。例「20分1本」「15分ハーフ（休憩3分）」
+export function playFormatLabel(p) {
+  if (!p || typeof p !== 'object') return '';
+  if (p.kind === 'one' && Number.isFinite(p.min)) return `${p.min}分1本`;
+  if (p.kind === 'half' && Number.isFinite(p.min) && Number.isFinite(p.brk)) return `${p.min}分ハーフ（休憩${p.brk}分）`;
+  return '';
+}
+
+// ルール備考。改行は残し、前後の空白だけ取る。長すぎれば { error }
+export function parseRules(text) {
+  const s = String(text ?? '').replace(/\r\n?/g, '\n').trim();
+  if (s.length > RULES_MAX) return { error: `ルール備考は${RULES_MAX}文字以内で入力してください` };
+  return { value: s };
+}
+
+// 新しく作るカップ戦（予選リーグ）とトーナメントの試合形式の初期値。15分ハーフ（休憩3分）
+export const DEFAULT_PLAY_FORMAT = Object.freeze({ kind: 'half', min: 15, brk: 3 });

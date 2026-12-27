@@ -124,11 +124,13 @@ table { border-collapse: collapse; width: 100%; }
 .rank { font-size: 15px; white-space: nowrap; background: var(--card); border: 1px solid var(--line); }
 .rank th { font-size: 12.5px; font-weight: 700; color: var(--sub); background: var(--soft); padding: 8px 7px; text-align: center; border-bottom: 2px solid var(--navy); }
 .rank td { padding: 10px 7px; text-align: center; border-bottom: 1px solid var(--line); font: 600 19px/1.2 var(--num); }
-.rank .name { position: sticky; left: 0; background: var(--card); text-align: start; white-space: normal; width: 46vw; min-width: 150px; max-width: 320px; border-right: 1px solid var(--line); }
+/* 順位・チーム列は、その表でいちばん長いチーム名に合わせて自動で詰める。長すぎる名前だけ省略記号にする */
+.rank .name { position: sticky; left: 0; z-index: 1; background: var(--card); text-align: start; white-space: nowrap; width: 1%; border-right: 1px solid var(--line); }
+.rank .tn { display: block; width: max-content; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: min(60vw, 360px); }
 .rank th.name { background: var(--soft); }
 .rank td.name { font: 700 15px/1.35 "Zen Kaku Gothic New", "Hiragino Sans", "Noto Sans JP", sans-serif; }
 .name .form-inline { display: none; }
-.name > span { display: grid; grid-template-columns: 26px 14px 1fr; gap: 7px; align-items: center; }
+.name > span { display: grid; grid-template-columns: max-content max-content max-content; gap: 7px; align-items: center; }
 .name em { font: 700 21px/1 var(--num); text-align: center; color: var(--navy); }
 @media (prefers-color-scheme: dark) { .name em { color: var(--sky-bright); } }
 .rank td.pts { font-size: 23px; font-weight: 700; color: var(--link); }
@@ -204,7 +206,6 @@ footer { max-width: 1080px; margin: 0 auto; padding: 0 16px 40px; }
   .hero-emblem { width: 124px; height: 140px; }
   .hero-copy { padding: 0; background: none; }
   .hero h1 { font-size: 32px; }
-  .rank .name { width: 280px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
@@ -256,17 +257,17 @@ dialog.poster-dlg { width: min(560px, calc(100vw - 24px)); }
 /* スマホ：順位表は横スクロールで見る。順位とチーム名は左に固定し、チーム名は1行 */
 @media (max-width: 699px) {
   .rank-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
-  .rank { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; white-space: nowrap; }
+  .rank { width: max-content; border-collapse: separate; border-spacing: 0; white-space: nowrap; }
   .rank th, .rank td { padding: 9px 4px; }
   .rank th { font-size: 12px; }
   .rank td { font-size: 18px; }
-  .rank .name { position: sticky; left: 0; z-index: 2; width: 238px; min-width: 238px; max-width: 238px; white-space: nowrap; background: var(--card); padding: 9px 8px 9px 6px; border-right: 1px solid var(--line); box-shadow: 4px 0 6px -4px rgba(19, 29, 58, .25); }
+  .rank .name { position: sticky; left: 0; z-index: 2; width: 1%; white-space: nowrap; background: var(--card); padding: 9px 6px 9px 6px; border-right: 1px solid var(--line); box-shadow: 4px 0 6px -4px rgba(19, 29, 58, .25); }
   .rank th.name { background: var(--soft); }
   .rank td.name { font-size: 14px; line-height: 1.3; }
-  .rank .name > span { grid-template-columns: 20px 11px minmax(0, 1fr); gap: 5px; }
+  .rank .name > span { grid-template-columns: max-content max-content max-content; gap: 5px; }
   .rank .name .kit { width: 11px; height: 15px; }
   .rank .name em { font-size: 19px; }
-  .rank .tn { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rank .tn { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 52vw; }
   .rank th:not(.name):not(.form-col), .rank td:not(.name):not(.form-col) { width: 40px; min-width: 40px; }
   .rank .form-col { width: 112px; min-width: 112px; }
   .rank td.pts { font-size: 21px; }
@@ -304,3 +305,14 @@ dialog.poster-dlg { width: min(560px, calc(100vw - 24px)); }
 
 /* 大会画面ヘッダーの操作ボタン */
 .head-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
+
+/* 試合形式とルール備考 */
+fieldset.play { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px 12px; margin: 0; display: grid; gap: 10px; }
+fieldset.play legend { font-size: 14px; font-weight: 900; padding: 0 4px; }
+fieldset.play [hidden] { display: none; }
+fieldset.play textarea { resize: vertical; min-height: 72px; }
+.play-note { margin: 0 0 12px; padding: 8px 12px; border-left: 4px solid var(--gold-deep); background: var(--soft); border-radius: 6px; font-size: 14px; display: grid; gap: 4px; }
+.play-note span { display: inline-block; margin-right: 8px; font-size: 12px; font-weight: 700; color: var(--sub); }
+.play-note .play-fmt { font-weight: 700; }
+.play-note .play-rules { white-space: pre-wrap; overflow-wrap: anywhere; }
+.head-row + .play-note, .place-note + .play-note { margin-top: -2px; }

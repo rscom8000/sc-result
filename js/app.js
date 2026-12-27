@@ -92,7 +92,8 @@ const views = {
   games(T, R) {
     const all = L.list(T.matches).filter(m => !isOut(m)).sort(L.byTime);
     const admin = canEdit() ? `<div class="bar"><button class="btn main" data-act="add-match">試合を追加</button><button class="btn" data-act="robin">総当たりを自動作成</button></div>` : '';
-    if (!all.length) return admin + `<p class="empty">まだ試合がありません。${canEdit() ? 'チームとグループを登録してから、総当たりを自動作成できます。' : ''}</p>`;
+    const leagueNote = playNote(T.leaguePlay, T.leagueRules);
+    if (!all.length) return admin + leagueNote + `<p class="empty">まだ試合がありません。${canEdit() ? 'チームとグループを登録してから、総当たりを自動作成できます。' : ''}</p>`;
     const dates = [...new Set(all.map(m => m.date || ''))];
     if (!dates.includes(S.date)) S.date = dates.includes(today()) ? today() : all.find(m => !L.played(m))?.date ?? dates.filter(Boolean).pop() ?? '';
     const hit = m => (!S.stage || S.stage === (m.g || m.b)) && (!S.team || [m.h, m.a].some(x => R.side(x).id === S.team));
@@ -101,7 +102,7 @@ const views = {
     const times = [...new Set(shown.map(m => m.time || ''))];
     const courts = [...new Set(shown.map(m => m.court || ''))].sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }));
     const at = (t, c) => shown.filter(m => (m.time || '') === t && (c === undefined || (m.court || '') === c)).map(m => matchCard(m, R)).join('');
-    return `${admin}
+    return `${admin}${leagueNote}
       <div class="dates" data-keep="dates">${dates.map(d => `<button data-act="date" data-id="${esc(d)}" aria-pressed="${d === S.date}">${d ? esc(day(d)) : '日程未定'}</button>`).join('')}</div>
       <div class="filters">
         <select id="q-stage" aria-label="ステージ">${opt('', 'すべてのステージ', S.stage)}${stages.map(s => opt(s.id, s.name, S.stage)).join('')}</select>
@@ -118,11 +119,11 @@ const views = {
     const groups = L.list(T.groups);
     if (!groups.length) return `<p class="empty">まだグループがありません。${canEdit() ? '<br><button class="btn main" data-act="group">グループを作る</button>' : ''}</p>`;
     const mark = { w: ['○', '勝ち'], d: ['△', '引き分け'], l: ['●', '負け'] };
-    return groups.map((g, gi) => {
+    return playNote(T.leaguePlay, T.leagueRules) + groups.map((g, gi) => {
       const s = R.table(g.id);
       return `<div class="head-row"><h2>${esc(g.name)}</h2><span class="sub">${s.total ? s.left ? `残り${s.left}試合` : '全試合終了' : '試合未登録'}</span></div>
         ${gi === 0 ? '<p class="grid-hint rank-hint">← 順位表は横にスクロールできます →</p>' : ''}<div class="scroll rank-scroll" data-keep="lg-${esc(g.id)}" tabindex="0" role="region" aria-label="${esc(g.name)}の順位表（横にスクロールできます）"><table class="rank"><thead><tr><th class="name">順位・チーム</th>${['勝点', '試合', '勝', '分', '負', '得', '失', '得失', '最近5試合'].map(x => `<th${x === '最近5試合' ? ' class="form-col"' : ''}>${x}</th>`).join('')}</tr></thead><tbody>
-        ${s.rows.map(r => `<tr><td class="name"><span><em>${s.rows.some(x => x.n) ? r.rank : '-'}</em><i class="kit" style="--c:${color(T.teams[r.id].color)}"></i><span class="tn" title="${esc(T.teams[r.id].name)}">${esc(T.teams[r.id].name)}</span>${r.form.length ? `<span class="form form-inline">${r.form.slice(-5).map(f => `<i class="${f}" role="img" aria-label="${mark[f][1]}">${mark[f][0]}</i>`).join('')}</span>` : ''}</span></td>
+        ${s.rows.map(r => `<tr><td class="name"><span><em>${s.rows.some(x => x.n) ? r.rank : '-'}</em><i class="kit" style="--c:${color(T.teams[r.id].color)}"></i><span class="tn">${esc(T.teams[r.id].name)}</span>${r.form.length ? `<span class="form form-inline">${r.form.slice(-5).map(f => `<i class="${f}" role="img" aria-label="${mark[f][1]}">${mark[f][0]}</i>`).join('')}</span>` : ''}</span></td>
           <td class="pts">${r.pts}</td>${[r.n, r.w, r.d, r.l, r.gf, r.ga, r.gd > 0 ? `+${r.gd}` : r.gd].map(v => `<td>${v}</td>`).join('')}
           <td class="form-col"><span class="form">${r.form.slice(-5).map(f => `<i class="${f}" role="img" aria-label="${mark[f][1]}">${mark[f][0]}</i>`).join('')}</span></td></tr>`).join('')}
         </tbody></table></div>${s.rows.length ? '' : '<p class="empty">チームが登録されていません。</p>'}`;
@@ -139,12 +140,14 @@ const views = {
         const tied = ms.some(m => [m.h, m.a].some(x => R.side(x).tied));
         return `<div class="head-row"><h2>${esc(b.name)}</h2>${canEdit() ? `<button class="link" data-act="edit-bracket" data-id="${esc(b.id)}">名前の変更・削除</button>` : ''}</div>
         <p class="sub place-note">順位別トーナメント${canEdit() ? '。試合をタップすると、得点・PK・対戦・日時・コート・審判を変更できます。' : ''}</p>
+        ${playNote(b.play, b.rules)}
         ${tied && canEdit() ? '<p class="notice">予選が同順位のため、進出チームを自動で決められない枠があります。試合を開き、チームを直接選んでください。</p>' : ''}
         <ol class="place-list">${ms.map(m => `<li><div class="place-head"><span>試合${esc(m.no)}</span><span>${esc(m.rn || '')}</span><span>${m.date ? esc(day(m.date)) + ' ' : ''}${esc(m.time || '')}${m.court ? '　' + esc(m.court) + 'コート' : ''}</span></div>${matchCard(m, R, { where: false })}</li>`).join('')}</ol>`;
       }
       const tied = ms.some(m => [m.h, m.a].some(x => R.side(x).tied));
       const rounds = Array.from({ length: Math.log2(b.size) }, (_, r) => ms.filter(m => m.r === r && !m.third).sort((x, y) => x.i - y.i));
       return `<div class="head-row"><h2>${esc(b.name)}</h2>${canEdit() ? `<button class="link" data-act="edit-bracket" data-id="${esc(b.id)}">名前の変更・削除</button>` : ''}</div>
+        ${playNote(b.play, b.rules)}
         ${tied && canEdit() ? '<p class="notice">予選が同順位のため、進出チームを自動で決められない枠があります。試合を開き、チームを直接選んでください。</p>' : ''}
         <div class="scroll" data-keep="cup-${esc(b.id)}"><div class="tree">${rounds.map((x, r) => `<div class="round"><h3>${L.roundName(b.size, r)}</h3>${x.map(m => `<div class="cell">${matchCard(m, R, { where: false })}</div>`).join('')}</div>`).join('')}</div></div>
         ${third ? `<div class="third"><h3>3位決定戦</h3>${matchCard(third, R, { where: false })}</div>` : ''}`;
@@ -208,7 +211,75 @@ function render() {
   $('main').innerHTML = body;
   $('foot').innerHTML = T ? `${canEdit() ? '<button class="link" data-act="poster">QRポスターを作成</button>' : ''}<button class="link" data-act="share">${viewMode ? 'このカップ戦のURLをコピー' : '閲覧用URLをコピー'}</button>` : '';
   for (const e of document.querySelectorAll('[data-keep]')) e.scrollLeft = keep[e.dataset.keep] || 0;
+  markClippedNames();
   if (focus && !$('dlg').open) $(focus)?.focus();
+}
+
+// 順位表で、長すぎて省略記号になったチーム名にだけ、全体を読めるツールチップを付ける
+function markClippedNames() {
+  for (const n of document.querySelectorAll('.rank .tn')) {
+    if (n.scrollWidth > n.clientWidth + 1) n.title = n.textContent; else n.removeAttribute('title');
+  }
+}
+addEventListener('resize', () => markClippedNames());
+if (document.fonts?.ready) document.fonts.ready.then(() => markClippedNames());
+
+// ---------- 試合形式とルール備考の入力欄 ----------
+
+function playFields(prefix, play, rules, legend) {
+  const kind = play?.kind || '';
+  const minSel = play && L.PLAY_MINUTES.includes(play.min) ? String(play.min) : play ? 'custom' : '20';
+  const brkSel = play?.kind === 'half' && L.PLAY_BREAKS.includes(play.brk) ? String(play.brk) : play?.kind === 'half' ? 'custom' : '3';
+  const mins = L.PLAY_MINUTES.map(n => opt(n, `${n}分`, minSel)).join('') + opt('custom', 'その他（入力）', minSel);
+  const brks = L.PLAY_BREAKS.map(n => opt(n, `${n}分`, brkSel)).join('') + opt('custom', 'その他（入力）', brkSel);
+  return `<fieldset class="play" data-play="${prefix}"><legend>${esc(legend)}</legend>
+    <label>試合形式<select name="${prefix}-kind" data-play-kind>
+      ${opt('', '未設定', kind)}${opt('one', '1本（例 20分1本）', kind)}${opt('half', '前後半（例 15分ハーフ・休憩3分）', kind)}</select></label>
+    <div class="two" data-play-min${kind ? '' : ' hidden'}><label><span data-play-minlabel>${kind === 'half' ? 'ハーフの時間' : '試合時間'}</span><select name="${prefix}-min" data-play-minsel>${mins}</select></label>
+      <label data-play-mincustom${minSel === 'custom' ? '' : ' hidden'}>分数を入力<input name="${prefix}-minc" type="number" inputmode="numeric" min="1" max="120" value="${minSel === 'custom' ? esc(play.min) : ''}"></label></div>
+    <div class="two" data-play-brk${kind === 'half' ? '' : ' hidden'}><label>休憩<select name="${prefix}-brk" data-play-brksel>${brks}</select></label>
+      <label data-play-brkcustom${brkSel === 'custom' ? '' : ' hidden'}>分数を入力<input name="${prefix}-brkc" type="number" inputmode="numeric" min="0" max="60" value="${brkSel === 'custom' ? esc(play.brk) : ''}"></label></div>
+    <label>ルール備考（任意）<textarea name="${prefix}-rules" rows="3" maxlength="${L.RULES_MAX}" placeholder="例 引き分けPK（3名）">${esc(rules || '')}</textarea></label>
+  </fieldset>`;
+}
+
+function wirePlayFields(f) {
+  for (const box of f.querySelectorAll('[data-play]')) {
+    const q = s => box.querySelector(s);
+    const sync = () => {
+      const kind = q('[data-play-kind]').value;
+      q('[data-play-min]').hidden = !kind;
+      q('[data-play-brk]').hidden = kind !== 'half';
+      q('[data-play-minlabel]').textContent = kind === 'half' ? 'ハーフの時間' : '試合時間';
+      q('[data-play-mincustom]').hidden = !kind || q('[data-play-minsel]').value !== 'custom';
+      q('[data-play-brkcustom]').hidden = kind !== 'half' || q('[data-play-brksel]').value !== 'custom';
+    };
+    // 前後半に切り替えたときは、15分ハーフ・休憩3分をあらかじめ選ぶ
+    q('[data-play-kind]').addEventListener('change', () => {
+      if (q('[data-play-kind]').value !== 'half') return;
+      q('[data-play-minsel]').value = '15';
+      q('[data-play-brksel]').value = '3';
+    });
+    box.addEventListener('change', sync);
+    sync();
+  }
+}
+
+// 入力欄から試合形式とルール備考を読む。戻り値は { play, rules } または { error }
+function readPlayFields(d, prefix) {
+  const pick = (sel, custom) => sel === 'custom' ? custom : sel;
+  const p = L.parsePlayFormat(d[`${prefix}-kind`], pick(d[`${prefix}-min`], d[`${prefix}-minc`]), pick(d[`${prefix}-brk`], d[`${prefix}-brkc`]));
+  if (p.error) return p;
+  const r = L.parseRules(d[`${prefix}-rules`]);
+  if (r.error) return r;
+  return { play: p.value, rules: r.value };
+}
+
+// 試合形式とルール備考の表示（見る人にも表示する）
+function playNote(play, rules) {
+  const label = L.playFormatLabel(play), text = typeof rules === 'string' ? rules.trim() : '';
+  if (!label && !text) return '';
+  return `<div class="play-note">${label ? `<p class="play-fmt"><span>試合形式</span>${esc(label)}</p>` : ''}${text ? `<p class="play-rules"><span>ルール備考</span>${esc(text)}</p>` : ''}</div>`;
 }
 
 // ---------- 入力画面 ----------
@@ -554,17 +625,24 @@ const actions = {
       ${field('カップ戦名', 'name', T.name, 'maxlength="60" required')}
       <div class="two">${field('開始日', 'start', T.start, 'type="date"')}${field('終了日', 'end', T.end, 'type="date"')}</div>
       ${field('会場', 'venue', T.venue, 'maxlength="60"')}${field('カテゴリ', 'category', T.category, 'maxlength="20" placeholder="U-11 など"')}
-      <div class="three">${[['win', '勝ち'], ['draw', '分け'], ['loss', '負け']].map(([k, n]) => field(`勝点（${n}）`, k, T[k], 'type="number" inputmode="numeric" min="0" max="9"')).join('')}</div>`,
+      <div class="three">${[['win', '勝ち'], ['draw', '分け'], ['loss', '負け']].map(([k, n]) => field(`勝点（${n}）`, k, T[k], 'type="number" inputmode="numeric" min="0" max="9"')).join('')}</div>` +
+      `${playFields('lg', isNew ? L.DEFAULT_PLAY_FORMAT : T.leaguePlay, T.leagueRules, '予選リーグの試合形式')}`,
     isNew ? '追加' : '保存', d => {
       const v = { name: d.name.trim(), start: d.start, end: d.end || d.start, venue: d.venue.trim(), category: d.category.trim() };
       if (!v.name) return 'カップ戦名を入力してください';
       if (v.end < v.start) return '終了日は開始日以降にしてください';
       for (const k of ['win', 'draw', 'loss']) { if (!/^\d$/.test(d[k])) return '勝点は0〜9で入力してください'; v[k] = +d[k]; }
-      if (!isNew) return void commit(store.update(S.tid, v, v), '保存しました');
+      const lg = readPlayFields(d, 'lg');
+      if (lg.error) return lg.error;
+      if (!isNew) {
+        const p = { ...v, leaguePlay: lg.play ?? DEL, leagueRules: lg.rules || DEL };
+        return void commit(store.update(S.tid, p, v), '保存しました');
+      }
       const cid = L.uid('c');
-      commit(store.create(cid, { ...v, teams: {}, groups: {}, brackets: {}, matches: {} }), 'カップ戦を追加しました');
+      commit(store.create(cid, { ...v, ...(lg.play ? { leaguePlay: lg.play } : {}), ...(lg.rules ? { leagueRules: lg.rules } : {}), teams: {}, groups: {}, brackets: {}, matches: {} }), 'カップ戦を追加しました');
       location.hash = `${cid}/teams`;
     }, isNew ? '' : '<button type="button" class="btn danger" id="del">カップ戦を削除</button>');
+    wirePlayFields(f);
     if (!isNew) f.querySelector('#del').onclick = async () => {
       if (!await ask(`「${S.T.name}」のチーム・試合・結果をすべて削除します。元には戻せません。`, 'カップ戦を削除する')) return;
       const tid = S.tid;
@@ -669,12 +747,15 @@ const actions = {
       <div class="two">${field('試合日', 'date', S.T.start, 'type="date"')}${field('コート（、で区切る）', 'courts', '1、2')}</div>
       <div class="two">${field('最初の開始', 'from', '09:00', 'type="time"')}${field('最後の開始', 'last', '16:00', 'type="time"')}</div>
       ${field('試合の間隔（分）', 'step', '40', 'type="number" inputmode="numeric" min="5" max="240"')}
-      <p class="sub">時間内に入りきらない試合は「日程未定」になります。</p>`, '作成', d => {
+      <p class="sub">時間内に入りきらない試合は「日程未定」になります。</p>
+      ${playFields('lg', S.T.leaguePlay, S.T.leagueRules, '予選リーグの試合形式')}`, '作成', d => {
       const chosen = gs.filter(g => d[`g-${g.id}`]), courts = [...new Set(d.courts.split(/[、,，\s]+/).map(s => s.trim()).filter(Boolean))];
       if (!chosen.length) return 'グループを選んでください';
       if (!d.date || !d.from || !d.last) return '日付と時刻を入力してください';
       if (!courts.length) return 'コートを入力してください';
       if (!(+d.step >= 5 && +d.step <= 240)) return '間隔は5〜240分で入力してください';
+      const lg = readPlayFields(d, 'lg');
+      if (lg.error) return lg.error;
       // グループを交互に並べ、片方のグループだけが後ろに固まらないようにする
       const pairs = [], max = Math.max(...chosen.map(g => g.pairs.length));
       for (let i = 0; i < max; i++) for (const g of chosen) if (g.pairs[i]) pairs.push(g.pairs[i]);
@@ -682,8 +763,11 @@ const actions = {
       const p = {};
       for (const x of [...placed, ...rest]) p[`matches.${L.uid('m')}`] = { k: 'g', g: S.T.teams[x.h].g, h: `T:${x.h}`, a: `T:${x.a}`, date: x.date || '', time: x.time || '', court: x.court || '' };
       S.date = d.date;
+      p.leaguePlay = lg.play ?? DEL;
+      p.leagueRules = lg.rules || DEL;
       save(p, `${pairs.length}試合を作りました${rest.length ? `（うち${rest.length}試合は日程未定）` : ''}`);
     });
+    wirePlayFields($('dlg').firstElementChild);
   },
 
   bracket() {
@@ -700,7 +784,11 @@ const actions = {
       <div id="place" hidden><p class="sub">リーグの順位と、前の試合の勝者・敗者から対戦相手が自動で入ります。組み合わせは作成後に試合を開いて変更できます。</p>
       <div class="two">${field('試合日', 'pdate', S.T.start, 'type="date"')}${field('最初の開始', 'pfrom', '', 'type="time"')}</div>
       <div class="two">${field('試合の間隔（分）', 'pstep', '30', 'type="number" inputmode="numeric" min="5" max="240"')}${field('コート（、で区切る）', 'pcourts', '', 'maxlength="40" placeholder="A、B、C"')}</div>
-      <p class="sub">開始時刻とコートを入れると、試合番号の順に時刻とコートを割り当てます。空欄なら後から試合ごとに設定できます。</p></div>`, '作る', d => {
+      <p class="sub">開始時刻とコートを入れると、試合番号の順に時刻とコートを割り当てます。空欄なら後から試合ごとに設定できます。</p></div>
+      ${playFields('bp', L.DEFAULT_PLAY_FORMAT, '', 'このトーナメントの試合形式')}`, '作る', d => {
+      const bp = readPlayFields(d, 'bp');
+      if (bp.error) return bp.error;
+      const playFieldsSaved = { ...(bp.play ? { play: bp.play } : {}), ...(bp.rules ? { rules: bp.rules } : {}) };
       if (d.fmt && d.fmt !== 'normal') {
         if (!d.name.trim()) return '名前を入力してください';
         if (!(+d.start >= 1 && +d.start <= 200)) return '最終順位の始まりは1〜200で入力してください';
@@ -718,7 +806,7 @@ const actions = {
             m.court = courts[i % courts.length];
           });
         } else if (d.pdate) ms.forEach(([, m]) => { m.date = d.pdate; });
-        const p = { [`brackets.${id}`]: { name: d.name.trim(), size: built.size, start: +d.start, order: Date.now(), fmt: 'place', preset: d.fmt } };
+        const p = { [`brackets.${id}`]: { name: d.name.trim(), size: built.size, start: +d.start, order: Date.now(), fmt: 'place', preset: d.fmt, ...playFieldsSaved } };
         for (const [mid, m] of ms) p[`matches.${mid}`] = m;
         save(p, '順位別トーナメントを作りました');
         return;
@@ -729,7 +817,7 @@ const actions = {
       const real = slots.filter(s => s && s !== 'BYE');
       if (new Set(real).size !== real.length) return '同じチーム（枠）が2回選ばれています';
       for (let i = 0; i < size; i += 2) if (slots[i] === 'BYE' && slots[i + 1] === 'BYE') return '不戦勝同士の組み合わせがあります';
-      const id = L.uid('b'), p = { [`brackets.${id}`]: { name: d.name.trim(), size, start: +d.start, order: Date.now() } };
+      const id = L.uid('b'), p = { [`brackets.${id}`]: { name: d.name.trim(), size, start: +d.start, order: Date.now(), ...playFieldsSaved } };
       for (const [mid, m] of Object.entries(L.buildBracket(id, size, !!d.third, slots))) p[`matches.${mid}`] = m;
       save(p, 'トーナメントを作りました');
     });
@@ -738,6 +826,7 @@ const actions = {
       f.querySelector('#slots').innerHTML = Array.from({ length: size / 2 }, (_, i) => `<div class="field"><span>試合${i + 1}</span><div class="two">${[0, 1].map(k => `<select name="s${i * 2 + k}" aria-label="試合${i + 1}の${k ? '下' : '上'}">${refOptions(slots[i * 2 + k])}</select>`).join('')}</div></div>`).join('');
     };
     f.size.onchange = fill; if (f.from) f.from.onchange = fill; fill();
+    wirePlayFields(f);
     const fmt = f.querySelector('#f-fmt');
     fmt.onchange = () => {
       const place = fmt.value !== 'normal';
@@ -753,11 +842,15 @@ const actions = {
 
   'edit-bracket'(id) {
     const b = S.T.brackets[id];
-    const f = openDialog('トーナメントの変更', `<div class="two">${field('名前', 'name', b.name, 'maxlength="30" required')}${field('最終順位の始まり', 'start', b.start || 1, 'type="number" inputmode="numeric" min="1" max="200"')}</div>`, '保存', d => {
+    const f = openDialog('トーナメントの変更', `<div class="two">${field('名前', 'name', b.name, 'maxlength="30" required')}${field('最終順位の始まり', 'start', b.start || 1, 'type="number" inputmode="numeric" min="1" max="200"')}</div>
+      ${playFields('bp', b.play, b.rules, 'このトーナメントの試合形式')}`, '保存', d => {
       if (!d.name.trim()) return '名前を入力してください';
       if (!(+d.start >= 1 && +d.start <= 200)) return '最終順位の始まりは1〜200で入力してください';
-      save({ [`brackets.${id}.name`]: d.name.trim(), [`brackets.${id}.start`]: +d.start });
+      const bp = readPlayFields(d, 'bp');
+      if (bp.error) return bp.error;
+      save({ [`brackets.${id}.name`]: d.name.trim(), [`brackets.${id}.start`]: +d.start, [`brackets.${id}.play`]: bp.play ?? DEL, [`brackets.${id}.rules`]: bp.rules || DEL });
     }, '<button type="button" class="btn danger" id="del">削除</button>');
+    wirePlayFields(f);
     f.querySelector('#del').onclick = async () => {
       const ms = L.bracketMatches(S.T, id);
       if (!await ask(`「${b.name}」と試合${ms.length}件を、結果も含めて削除します。元には戻せません。`, '削除する')) return;
