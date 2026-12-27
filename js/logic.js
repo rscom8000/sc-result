@@ -1,0 +1,298 @@
+// 順位・トーナメントの計算だけを行うファイル（画面や保存には触れない）
+//
+// 大会データ T の形
+//   teams:    { id: { name, color, g, order } }            g = 所属グループのid
+//   groups:   { id: { name, order } }
+//   brackets: { id: { name, size, start, order } }         start = 最終順位の始まり
+//   matches:  { id: { k:'g', g, h, a, ... } }              リーグ戦
+//             { id: { k:'b', b, r, i, no, third, h, a } }  トーナメント戦
+//   対戦枠 h / a は文字列
+//     T:チームid / G:グループid:順位 / W:試合id（勝者） / L:試合id（敗者） / BYE（不戦勝） / ''（未定）
+
+export const uid = p => p + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => (b % 36).toString(36)).join('');
+
+export const list = map => Object.entries(map || {})
+  .map(([id, v]) => ({ id, ...v }))
+  .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || (a.id < b.id ? -1 : 1));
+
+const isNum = v => typeof v === 'number' && Number.isFinite(v);
+export const played = m => isNum(m.hs) && isNum(m.as);
+const teamOf = ref => (ref || '').startsWith('T:') ? ref.slice(2) : null;
+
+export const byTime = (a, b) =>
+  (a.date || '9999').localeCompare(b.date || '9999') ||
+  (a.time || '99:99').localeCompare(b.time || '99:99') ||
+  String(a.court || '').localeCompare(String(b.court || ''), 'ja', { numeric: true }) ||
+  (a.no ?? 0) - (b.no ?? 0) || (a.id < b.id ? -1 : 1);
+
+export const groupMatches = (T, gid) =>
+  list(T.matches).filter(m => m.k === 'g' && m.g === gid);
+
+// ---------- 順位表 ----------
+
+function tally(ids, matches, pt) {
+  const rows = new Map(ids.map(id => [id, { id, n: 0, pts: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, gd: 0, form: [] }]));
+  for (const m of matches) {
+    const h = rows.get(teamOf(m.h)), a = rows.get(teamOf(m.a));
+    if (!h || !a || h === a || !played(m)) continue;
+    for (const [me, f, g] of [[h, m.hs, m.as], [a, m.as, m.hs]]) {
+      const res = f > g ? 'w' : f < g ? 'l' : 'd';
+      me.n++; me[res]++; me.gf += f; me.ga += g; me.gd = me.gf - me.ga;
+      me.pts += pt[res]; me.form.push(res);
+    }
+  }
+  return [...rows.values()];
+}
+
+const compare = (a, b) => b.pts - a.pts || b.gd - a.gd || b.gf - a.gf;
+
+function clusters(rows) {
+  const out = [];
+  for (const r of [...rows].sort(compare)) {
+    const last = out[out.length - 1];
+    if (last && compare(last[0], r) === 0) last.push(r); else out.push([r]);
+  }
+  return out;
+}
+
+// 勝点・得失点差・総得点が並んだチーム同士の試合だけで比べ直す
+function headToHead(ids, matches, pt) {
+  if (ids.length < 2) return [ids];
+  const sub = clusters(tally(ids, matches, pt));
+  if (sub.length === 1) return [ids];
+  return sub.flatMap(c => headToHead(c.map(r => r.id), matches, pt));
+}
+
+export function standings(T, gid) {
+  const ids = list(T.teams).filter(t => t.g === gid).map(t => t.id);
+  const matches = groupMatches(T, gid).sort(byTime);
+  const pt = { w: T.win ?? 3, d: T.draw ?? 1, l: T.loss ?? 0 };
+  const all = tally(ids, matches, pt);
+  const byId = new Map(all.map(r => [r.id, r]));
+  const rows = [];
+  for (const c of clusters(all)) {
+    for (const same of headToHead(c.map(r => r.id), matches, pt)) {
+      const rank = rows.length + 1;
+      for (const id of same) rows.push({ ...byId.get(id), rank, tie: same.length > 1 });
+    }
+  }
+  const left = matches.filter(m => !played(m)).length;
+  return { rows, left, total: matches.length, done: matches.length > 0 && left === 0 };
+}
+
+// ---------- トーナメント ----------
+
+// 1回の描画のあいだ使い回す計算結果つきの参照係
+export function resolver(T) {
+  const st = {}, seen = {};
+  const table = gid => st[gid] ??= standings(T, gid);
+
+  function side(ref) {
+    if (!ref) return { id: null, label: '未定' };
+    if (ref === 'BYE') return { id: null, bye: true, label: '不戦勝' };
+    const [kind, key, rank] = ref.split(':');
+    if (kind === 'T') return T.teams?.[key] ? { id: key, label: T.teams[key].name } : { id: null, label: '未定' };
+    if (kind === 'G') {
+      const g = T.groups?.[key];
+      if (!g) return { id: null, label: '未定' };
+      const label = `${g.name} ${rank}位`;
+      const s = table(key);
+      if (!s.done) return { id: null, label };
+      const row = s.rows.find(r => r.rank === +rank && !r.tie);
+      if (row) return { id: row.id, label: T.teams[row.id].name, from: label };
+      const tied = s.rows[+rank - 1]?.tie;
+      return { id: null, label: tied ? `${label}（同順位）` : label, tied };
+    }
+    if (kind === 'W' || kind === 'L') {
+      const m = T.matches?.[key];
+      if (!m) return { id: null, label: '未定' };
+      const label = `試合${m.no}の${kind === 'W' ? '勝者' : '敗者'}`;
+      const o = outcome(key);
+      const r = o && (kind === 'W' ? o.win : o.lose);
+      return r ? { ...r, from: label } : { id: null, label };
+    }
+    return { id: null, label: '未定' };
+  }
+
+  function outcome(mid) {
+    if (mid in seen) return seen[mid];
+    seen[mid] = null; // 循環した参照で止まらなくなるのを防ぐ
+    const m = T.matches[mid], h = side(m.h), a = side(m.a);
+    let r = null;
+    if (h.bye || a.bye) {
+      const win = h.bye ? a : h;
+      if (win.id || win.bye) r = { win, lose: h.bye ? h : a, w: h.bye ? 'a' : 'h', walk: true };
+    } else if (played(m)) {
+      const d = m.hs - m.as || (isNum(m.hp) && isNum(m.ap) ? m.hp - m.ap : 0);
+      if (d) r = d > 0 ? { win: h, lose: a, w: 'h' } : { win: a, lose: h, w: 'a' };
+    }
+    return seen[mid] = r;
+  }
+
+  return { side, outcome, table };
+}
+
+export const bracketMatches = (T, bid) =>
+  list(T.matches).filter(m => m.k === 'b' && m.b === bid).sort((a, b) => a.no - b.no);
+
+export function roundName(size, r, third) {
+  if (third) return '3位決定戦';
+  const n = size / 2 ** r;
+  return n === 2 ? '決勝' : n === 4 ? '準決勝' : n === 8 ? '準々決勝' : `${r + 1}回戦`;
+}
+
+// 強い順の番号が決勝まで当たりにくい並び（8なら 1-8, 4-5, 2-7, 3-6）
+export function seedOrder(size) {
+  let o = [1];
+  while (o.length < size) {
+    const n = o.length * 2 + 1;
+    o = o.flatMap(s => [s, n - s]);
+  }
+  return o;
+}
+
+// グループの順位から枠を自動で並べる。足りない枠は不戦勝にする
+export function autoSlots(T, size, fromRank = 1) {
+  const groups = list(T.groups).map(g => ({ id: g.id, n: list(T.teams).filter(t => t.g === g.id).length }));
+  const max = Math.max(0, ...groups.map(g => g.n));
+  const seeds = [];
+  for (let r = fromRank; r <= max && seeds.length < size; r++)
+    for (const g of groups) if (g.n >= r && seeds.length < size) seeds.push(`G:${g.id}:${r}`);
+  if (seeds.length < 2) return Array(size).fill('');
+  const slots = seedOrder(size).map(s => seeds[s - 1] || 'BYE');
+  // 参加が半分以下だと不戦勝同士になるので、その場合は手で選んでもらう
+  return slots.map((s, i) => s === 'BYE' && slots[i ^ 1] === 'BYE' ? '' : s);
+}
+
+export function buildBracket(bid, size, third, slots) {
+  const out = {}, ids = [];
+  let no = 1, rounds = Math.log2(size);
+  for (let r = 0; r < rounds; r++) {
+    ids[r] = [];
+    const n = size / 2 ** (r + 1);
+    if (r === rounds - 1 && third) {
+      const [x, y] = ids[r - 1];
+      out[uid('m')] = { k: 'b', b: bid, r, i: 1, third: true, no: no++, h: `L:${x}`, a: `L:${y}` };
+    }
+    for (let i = 0; i < n; i++) {
+      const id = uid('m');
+      ids[r].push(id);
+      out[id] = {
+        k: 'b', b: bid, r, i, no: no++,
+        h: r ? `W:${ids[r - 1][i * 2]}` : slots[i * 2] || '',
+        a: r ? `W:${ids[r - 1][i * 2 + 1]}` : slots[i * 2 + 1] || '',
+      };
+    }
+  }
+  return out;
+}
+
+// ---------- 最終順位 ----------
+
+export function finalRanks(T, R = resolver(T)) {
+  const brackets = list(T.brackets);
+  const out = [];
+  if (!brackets.length) {
+    const groups = list(T.groups);
+    if (groups.length !== 1) return out;
+    const s = R.table(groups[0].id);
+    return s.rows.map(r => ({ rank: r.rank, tie: r.tie, id: s.done ? r.id : null, label: '未定', src: groups[0].name }));
+  }
+  for (const b of brackets) {
+    const ms = bracketMatches(T, b.id), start = b.start || 1;
+    const hasThird = ms.some(m => m.third);
+    const put = (rank, s, tie) => {
+      if (!s?.bye) out.push({ rank: start + rank - 1, tie, id: s?.id || null, label: s?.label || '未定', src: b.name });
+    };
+    for (const m of ms) {
+      const o = R.outcome(m.id);
+      // 相手が不戦勝枠なら、勝者が未定でも敗者の順位は存在しない
+      const bye = [m.h, m.a].includes('BYE') ? { bye: true } : null;
+      const n = b.size / 2 ** (m.r + 1);
+      if (m.third) { put(3, o?.win); put(4, o?.lose); }
+      else if (n === 1) { put(1, o?.win); put(2, o?.lose); }
+      else if (n === 2 && hasThird) continue;
+      else put(n + 1, o?.lose || bye, true);
+    }
+  }
+  return out.sort((a, b) => a.rank - b.rank);
+}
+
+// ---------- 総当たりと時間割 ----------
+
+export function roundRobin(ids) {
+  const t = [...ids];
+  if (t.length % 2) t.push(null);
+  const pairs = [];
+  for (let r = 0; r < t.length - 1; r++) {
+    for (let i = 0; i < t.length / 2; i++) {
+      const x = t[i], y = t[t.length - 1 - i];
+      if (x && y) pairs.push(r % 2 ? [y, x] : [x, y]);
+    }
+    t.splice(1, 0, t.pop());
+  }
+  return pairs;
+}
+
+export function missingPairs(T, gid) {
+  const key = (a, b) => [a, b].sort().join();
+  const have = new Set(groupMatches(T, gid).map(m => key(teamOf(m.h), teamOf(m.a))));
+  return roundRobin(list(T.teams).filter(t => t.g === gid).map(t => t.id)).filter(p => !have.has(key(...p)));
+}
+
+const toMin = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+const toStr = n => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
+
+// 空いているコートへ順に割り当てる。同じ時刻に同じチームは入れず、連戦もできるだけ避ける
+export function assignTimes(T, pairs, { date, from, last, step, courts }) {
+  const queue = pairs.map(([h, a]) => ({ h, a })), out = [];
+  const existing = list(T.matches).filter(m => m.date === date && m.time);
+  const busyAt = t => new Set(existing.filter(m => m.time === t).flatMap(m => [teamOf(m.h), teamOf(m.a)]).filter(Boolean));
+  let prev = new Set();
+  for (let t = toMin(from); t <= toMin(last) && queue.length; t += step) {
+    const time = toStr(t), busy = busyAt(time);
+    for (const court of courts) {
+      if (existing.some(m => m.time === time && String(m.court) === court)) continue;
+      const free = q => !busy.has(q.h) && !busy.has(q.a);
+      let i = queue.findIndex(q => free(q) && !prev.has(q.h) && !prev.has(q.a));
+      if (i < 0) i = queue.findIndex(free);
+      if (i < 0) break;
+      const [q] = queue.splice(i, 1);
+      busy.add(q.h).add(q.a);
+      out.push({ ...q, date, time, court });
+    }
+    prev = busy;
+  }
+  return { placed: out, rest: queue };
+}
+
+// ---------- 見本大会（チームはすべて架空） ----------
+
+export const COLORS = ['#d7263d', '#1b6ca8', '#f2b705', '#2e8b57', '#7b3fa0', '#e8731a', '#17a2a2', '#5b4636', '#c2185b', '#3d4f9f', '#8aa61d', '#4a4a4a'];
+
+export function sample(day1, day2) {
+  const names = ['そらいろFC（見本）', 'こだまSC（見本）', 'やまびこキッズ（見本）', 'いなずまJr（見本）',
+    'つばめFC（見本）', 'ほしぞらSC（見本）', 'かざぐるまFC（見本）', 'なみのりSC（見本）'];
+  const T = {
+    name: 'リフレカップ20261227', start: day1, end: day2, venue: '見本グラウンド', category: 'U-11',
+    win: 3, draw: 1, loss: 0,
+    groups: { ga: { name: 'Aグループ', order: 1 }, gb: { name: 'Bグループ', order: 2 } },
+    teams: {}, brackets: {}, matches: {},
+  };
+  names.forEach((name, i) => { T.teams[`t${i + 1}`] = { name, color: COLORS[i], g: i < 4 ? 'ga' : 'gb', order: i + 1 }; });
+  const scores = { ga: [[2, 1], [0, 0], [3, 1], [1, 2], [2, 2], [4, 0]], gb: [[1, 0], [2, 3], [1, 1], [0, 2], [3, 0], [2, 1]] };
+  for (const [g, from] of [['ga', '09:00'], ['gb', '09:40']]) {
+    assignTimes(T, missingPairs(T, g), { date: day1, from, last: '18:00', step: 80, courts: ['1', '2'] }).placed
+      .forEach((p, i) => {
+        T.matches[`${g}m${i}`] = { k: 'g', g, h: `T:${p.h}`, a: `T:${p.a}`, date: p.date, time: p.time, court: p.court, hs: scores[g][i][0], as: scores[g][i][1] };
+      });
+  }
+  [['b1', '1位トーナメント', 1, 1, '09:00'], ['b2', '2位トーナメント', 3, 5, '09:40']].forEach(([id, name, rank, start, time], n) => {
+    T.brackets[id] = { name, size: 4, start, order: n + 1 };
+    const ms = buildBracket(id, 4, true, autoSlots(T, 4, rank));
+    Object.values(ms).forEach(m => Object.assign(m, { date: day2, time: m.r ? (n ? '12:20' : '11:40') : time, court: String(m.i + 1) }));
+    if (!n) Object.values(ms).filter(m => m.r === 0).forEach((m, i) => Object.assign(m, i ? { hs: 1, as: 1, hp: 4, ap: 3 } : { hs: 2, as: 0 }));
+    Object.assign(T.matches, ms);
+  });
+  return T;
+}

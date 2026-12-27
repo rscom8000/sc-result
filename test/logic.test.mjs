@@ -1,0 +1,122 @@
+// 実行: node --test
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as L from '../js/logic.js';
+
+const league = (n, results, extra = {}) => {
+  const T = { teams: {}, groups: { g: { name: 'A', order: 1 } }, matches: {}, brackets: {}, ...extra };
+  for (let i = 1; i <= n; i++) T.teams['t' + i] = { name: 'チーム' + i, g: 'g', order: i };
+  results.forEach(([h, a, hs, as], i) => { T.matches['m' + i] = { k: 'g', g: 'g', h: 'T:t' + h, a: 'T:t' + a, hs, as }; });
+  return T;
+};
+const order = s => s.rows.map(r => r.id + ':' + r.rank).join(' ');
+
+test('勝点・得点・失点・得失点差', () => {
+  const s = L.standings(league(3, [[1, 2, 3, 1], [2, 3, 2, 2], [3, 1, 0, 1]]), 'g');
+  const [a, b, c] = s.rows;
+  assert.deepEqual([a.id, a.pts, a.w, a.d, a.l, a.gf, a.ga, a.gd], ['t1', 6, 2, 0, 0, 4, 1, 3]);
+  assert.deepEqual([b.id, b.pts, b.gf, b.ga, b.gd], ['t3', 1, 2, 3, -1]);
+  assert.deepEqual([c.id, c.pts, c.gd], ['t2', 1, -2]);
+  assert.ok(s.done);
+});
+
+test('勝点の設定を変えられる', () => {
+  const s = L.standings(league(2, [[1, 2, 1, 0]], { win: 2, draw: 1, loss: 0 }), 'g');
+  assert.equal(s.rows[0].pts, 2);
+});
+
+test('得失点差が並んだら総得点', () => {
+  const s = L.standings(league(4, [[1, 3, 1, 0], [2, 4, 3, 2]]), 'g');
+  assert.equal(order(s), 't2:1 t1:2 t4:3 t3:4');
+});
+
+test('総得点まで並んだら直接対決', () => {
+  // t1とt2は勝点3・得失0・総得点2で並び、直接対決はt2の勝ち
+  const s = L.standings(league(4, [[1, 2, 0, 1], [1, 3, 2, 1], [2, 4, 1, 2]]), 'g');
+  const r = id => s.rows.find(x => x.id === id);
+  assert.deepEqual([r('t1').pts, r('t1').gd, r('t1').gf], [r('t2').pts, r('t2').gd, r('t2').gf]);
+  assert.ok(r('t2').rank < r('t1').rank);
+  assert.equal(r('t1').tie, false);
+});
+
+test('完全に並んだら同順位', () => {
+  const s = L.standings(league(2, [[1, 2, 1, 1]]), 'g');
+  assert.equal(order(s), 't1:1 t2:1');
+  assert.ok(s.rows.every(r => r.tie));
+});
+
+test('得点が未入力の試合は数えない', () => {
+  const s = L.standings(league(2, [[1, 2, 1, undefined]]), 'g');
+  assert.equal(s.rows[0].n, 0);
+  assert.equal(s.done, false);
+});
+
+test('総当たりは全組み合わせが1回ずつ', () => {
+  for (const n of [2, 3, 4, 5, 8]) {
+    const ids = Array.from({ length: n }, (_, i) => 'x' + i);
+    const p = L.roundRobin(ids).map(q => [...q].sort().join());
+    assert.equal(p.length, n * (n - 1) / 2);
+    assert.equal(new Set(p).size, p.length);
+  }
+});
+
+test('時間割は同時刻に同じチーム・同じコートを重ねない', () => {
+  const T = league(8, []);
+  const { placed, rest } = L.assignTimes(T, L.missingPairs(T, 'g'), { date: 'd', from: '09:00', last: '18:00', step: 40, courts: ['1', '2', '3'] });
+  assert.equal(placed.length + rest.length, 28);
+  assert.equal(rest.length, 0);
+  const bySlot = Map.groupBy(placed, p => p.time);
+  for (const ps of bySlot.values()) {
+    assert.equal(new Set(ps.flatMap(p => [p.h, p.a])).size, ps.length * 2);
+    assert.equal(new Set(ps.map(p => p.court)).size, ps.length);
+  }
+});
+
+test('リーグ終了まで順位の枠は未確定、終了後に自動で入る', () => {
+  const T = league(2, [[1, 2, 1, undefined]]);
+  assert.equal(L.resolver(T).side('G:g:1').id, null);
+  T.matches.m0.as = 3;
+  assert.equal(L.resolver(T).side('G:g:1').id, 't2');
+});
+
+test('トーナメントの進出・PK・3位決定戦・最終順位', () => {
+  const T = league(4, []);
+  T.brackets.b = { name: 'x', size: 4, start: 5 };
+  Object.assign(T.matches, L.buildBracket('b', 4, true, ['T:t1', 'T:t2', 'T:t3', 'T:t4']));
+  const [s1, s2, third, final] = L.bracketMatches(T, 'b').map(m => T.matches[m.id]);
+  assert.ok(third.third);
+  Object.assign(s1, { hs: 1, as: 1 });
+  assert.equal(L.resolver(T).side(final.h).id, null, '同点でPK未入力なら進出しない');
+  Object.assign(s1, { hp: 2, ap: 3 });
+  Object.assign(s2, { hs: 2, as: 0 });
+  assert.equal(L.resolver(T).side(final.h).id, 't2');
+  assert.equal(L.resolver(T).side(third.h).id, 't1');
+  Object.assign(final, { hs: 0, as: 1 });
+  Object.assign(third, { hs: 4, as: 0 });
+  assert.equal(L.finalRanks(T).map(r => r.id + ':' + r.rank).join(' '), 't3:5 t2:6 t1:7 t4:8');
+});
+
+test('6チームなら上位2枠が不戦勝で進む', () => {
+  const T = league(6, L.roundRobin([1, 2, 3, 4, 5, 6]).map(([h, a]) => [h, a, 10 - h, 10 - a]));
+  const slots = L.autoSlots(T, 8, 1);
+  assert.equal(slots.filter(s => s === 'BYE').length, 2);
+  T.brackets.b = { name: 'x', size: 8, start: 1 };
+  Object.assign(T.matches, L.buildBracket('b', 8, false, slots));
+  const R = L.resolver(T), semi = L.bracketMatches(T, 'b').filter(m => m.r === 1);
+  assert.deepEqual(semi.map(m => R.side(m.h).id), ['t1', 't2']);
+  assert.equal(L.finalRanks(T).length, 6);
+});
+
+test('2グループの自動配置は初戦で同じグループが当たらない', () => {
+  const T = L.sample('2026-12-26', '2026-12-27');
+  const s = L.autoSlots(T, 8, 1);
+  for (let i = 0; i < 8; i += 2) assert.notEqual(s[i].split(':')[1], s[i + 1].split(':')[1]);
+  assert.deepEqual(L.autoSlots(T, 4, 1), ['G:ga:1', 'G:gb:2', 'G:gb:1', 'G:ga:2']);
+});
+
+test('見本大会は全枠が決まる', () => {
+  const T = L.sample('2026-12-26', '2026-12-27'), R = L.resolver(T);
+  for (const b of ['b1', 'b2'])
+    for (const m of L.bracketMatches(T, b).filter(m => m.r === 0))
+      assert.ok(R.side(m.h).id && R.side(m.a).id);
+});
