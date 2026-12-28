@@ -42,6 +42,12 @@ service cloud.firestore {
       allow list, write: if isEditor();
     }
 
+    // チームのロゴの画像。画像のidを知っている人（カップ戦を見ている人）だけが見られる（一覧は取れない）
+    match /logos/{id} {
+      allow get: if true;
+      allow write: if isEditor();
+    }
+
     // 編集を許可したアカウント。管理者だけが見て、変えられる
     match /members/{email} {
       allow read, write: if isOwner();

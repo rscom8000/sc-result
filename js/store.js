@@ -4,6 +4,7 @@
 //   meta/index        大会一覧。編集者だけが読める
 //   meta/admin        編集できる人だけが読める場所。読めるかどうかで編集できるかを判定する
 //   meta/owner        管理者だけが読める場所。読めるかどうかで管理者かを判定する
+//   logos/{id}        チームのロゴの画像1枚（data に文字列で入れる）。同じidの中身は変わらない
 //   members/{email}   管理者が編集を許可したGoogleアカウント。管理者だけが読み書きできる
 //   requests/{uid}    編集の許可の申請。本人が作り、管理者が許可するか断ると消える
 //
@@ -28,14 +29,15 @@ export const createStore = () => firebaseConfig ? firebaseStore(firebaseConfig) 
 // ---------- お試しモード ----------
 
 function demoStore() {
-  const KEY = 'sc-result-demo';
-  let db, tellIndex = () => {}, tellDoc = () => {};
+  const KEY = 'sc-result-demo', LOGOS = 'sc-result-demo-logos';
+  let db, logos = {}, tellIndex = () => {}, tellDoc = () => {};
   try { db = JSON.parse(localStorage.getItem(KEY)); } catch { /* 保存できない環境では毎回テスト用のカップ戦から始める */ }
+  try { logos = JSON.parse(localStorage.getItem(LOGOS)) || {}; } catch { /* 同上 */ }
   const copy = x => JSON.parse(JSON.stringify(x));
   if (!db) db = copy(TEST_TOURNAMENTS);
   const index = () => Object.fromEntries(Object.entries(db).map(([id, t]) => [id, pick(t)]));
   const save = async () => {
-    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* 同上 */ }
+    try { localStorage.setItem(KEY, JSON.stringify(db)); localStorage.setItem(LOGOS, JSON.stringify(logos)); } catch { /* 同上 */ }
     tellIndex(); tellDoc();
   };
   return {
@@ -52,7 +54,8 @@ function demoStore() {
       return () => { tellDoc = () => {}; };
     },
     create(id, data) { db[id] = copy(data); return save(); },
-    update(id, patch) {
+    update(id, patch, info, images) {
+      Object.assign(logos, images);
       for (const [path, v] of Object.entries(patch)) {
         const keys = path.split('.'), last = keys.pop();
         const at = keys.reduce((o, k) => o[k] ??= {}, db[id]);
@@ -62,6 +65,7 @@ function demoStore() {
     },
     remove(id) { delete db[id]; return save(); },
     allCups: async () => copy(Object.values(db)),
+    logo: async id => logos[id] || '',
   };
 }
 
@@ -136,16 +140,23 @@ async function firebaseStore(config) {
     },
     // すべてのカップ戦のデータ（編集者だけが読める）。過去のチーム名を候補に出すために使う
     allCups: () => F.getDocs(F.collection(db, 'tournaments')).then(s => s.docs.map(d => d.data())),
+    // ロゴの画像。中身は変わらないので、一度読んだら端末に残っているものを使う。なければ ''
+    logo(id) {
+      const r = F.doc(db, 'logos', id);
+      return F.getDocFromCache(r).then(s => s.exists() ? s : F.getDoc(r), () => F.getDoc(r)).then(s => s.data()?.data || '');
+    },
     create(id, data) {
       const b = F.writeBatch(db);
       b.set(ref(id), data);
       b.set(indexRef, { items: { [id]: pick(data) } }, { merge: true });
       return b.commit();
     },
-    update(id, patch, info) {
+    // info は一覧にも書く内容、images は一緒に登録するロゴの画像 { id: data }
+    update(id, patch, info, images = {}) {
       const p = Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v === DEL ? F.deleteField() : v]));
       const b = F.writeBatch(db);
       b.update(ref(id), p);
+      for (const [k, data] of Object.entries(images)) b.set(F.doc(db, 'logos', k), { data });
       if (info) b.set(indexRef, { items: { [id]: pick(info) } }, { merge: true });
       return b.commit();
     },
