@@ -3,9 +3,12 @@
 // 大会データ T の形
 //   teams:    { id: { name, color, g, order } }            g = 所属グループのid
 //   groups:   { id: { name, order } }
-//   brackets: { id: { name, size, start, order } }         start = 最終順位の始まり
+//   brackets: { id: { name, size, start, order } }         start = 最終順位の始まり（fmt:'place' は順位別トーナメント）
 //   matches:  { id: { k:'g', g, h, a, ... } }              リーグ戦
 //             { id: { k:'b', b, r, i, no, third, h, a } }  トーナメント戦
+//             どちらも date, time, court, ref（審判）, hs, as, hp, ap を持てる
+//   schedule: { courts: ['A','B'], days: { '2026-12-27': [{ t:'09:00', k:'g' }, …] } }
+//             日程の表の列（コート）と行（時刻）。k は区切り（'g' 予選リーグ / 'b' 決勝トーナメント）
 //   対戦枠 h / a は文字列
 //     T:チームid / G:グループid:順位 / W:試合id（勝者） / L:試合id（敗者） / BYE（不戦勝） / ''（未定）
 
@@ -17,6 +20,10 @@ export const list = map => Object.entries(map || {})
 
 const isNum = v => typeof v === 'number' && Number.isFinite(v);
 export const played = m => isNum(m.hs) && isNum(m.as);
+// 不戦勝の枠がある試合は行われないので、日程には出さない
+export const isOut = m => m.k === 'b' && [m.h, m.a].includes('BYE');
+// 日付・時刻・コートがそろい、日程の表に入っている試合
+export const isSet = m => !!(m.date && m.time && m.court);
 const teamOf = ref => (ref || '').startsWith('T:') ? ref.slice(2) : null;
 
 export const byTime = (a, b) =>
@@ -251,30 +258,179 @@ export function missingPairs(T, gid) {
   return roundRobin(list(T.teams).filter(t => t.g === gid).map(t => t.id)).filter(p => !have.has(key(...p)));
 }
 
-const toMin = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
-const toStr = n => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
+// ---------- 日程の表（コート・時刻・区切り） ----------
 
-// 空いているコートへ順に割り当てる。同じ時刻に同じチームは入れず、連戦もできるだけ避ける
-export function assignTimes(T, pairs, { date, from, last, step, courts }) {
-  const queue = pairs.map(([h, a]) => ({ h, a })), out = [];
-  const existing = list(T.matches).filter(m => m.date === date && m.time);
-  const busyAt = t => new Set(existing.filter(m => m.time === t).flatMap(m => [teamOf(m.h), teamOf(m.a)]).filter(Boolean));
-  let prev = new Set();
-  for (let t = toMin(from); t <= toMin(last) && queue.length; t += step) {
-    const time = toStr(t), busy = busyAt(time);
-    for (const court of courts) {
-      if (existing.some(m => m.time === time && String(m.court) === court)) continue;
-      const free = q => !busy.has(q.h) && !busy.has(q.a);
-      let i = queue.findIndex(q => free(q) && !prev.has(q.h) && !prev.has(q.a));
-      if (i < 0) i = queue.findIndex(free);
-      if (i < 0) break;
-      const [q] = queue.splice(i, 1);
-      busy.add(q.h).add(q.a);
-      out.push({ ...q, date, time, court });
+export const MAX_COURTS = 8;
+export const toMin = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+export const toStr = n => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
+const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
+const isTime = s => /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+
+// 表を出す日。開催期間のすべての日と、試合が入っている日
+export function cupDates(T) {
+  const out = new Set();
+  if (T.start) {
+    const d = new Date(`${T.start}T00:00:00Z`), end = T.end || T.start;
+    for (let i = 0; i < 31; i++) {
+      const s = d.toISOString().slice(0, 10);
+      if (s > end) break;
+      out.add(s);
+      d.setUTCDate(d.getUTCDate() + 1);
     }
-    prev = busy;
   }
-  return { placed: out, rest: queue };
+  for (const m of list(T.matches)) if (m.date && !isOut(m)) out.add(m.date);
+  return [...out].sort();
+}
+
+// 表の列。決めたコートの後ろに、試合で使われているそれ以外のコートを足す
+export function courtsOf(T) {
+  const set = T.schedule?.courts || [];
+  const used = new Set(list(T.matches).filter(m => isSet(m) && !isOut(m)).map(m => m.court));
+  return [...set, ...[...used].filter(c => !set.includes(c)).sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }))];
+}
+
+// 表の行 [{ t, k, n }]。決めた時刻に、試合が入っている時刻を足す（n はその時刻の試合数）
+export function dayRows(T, date) {
+  const rows = new Map((T.schedule?.days?.[date] || []).map(r => [r.t, { t: r.t, k: r.k, n: 0, fixed: true }]));
+  for (const m of list(T.matches)) {
+    if (!isSet(m) || isOut(m) || m.date !== date) continue;
+    if (!rows.has(m.time)) rows.set(m.time, { t: m.time, k: m.k, n: 0 });
+    const r = rows.get(m.time);
+    r.n++;
+    if (!r.fixed && m.k === 'g') r.k = 'g';
+  }
+  return [...rows.values()].map(({ t, k, n }) => ({ t, k, n })).sort((a, b) => (a.t < b.t ? -1 : 1));
+}
+
+// 行を「区切り・最初の開始・最後の開始・間隔」にまとめる。間隔が変わるところ（昼休みなど）で分ける
+export function blocksOf(rows) {
+  const out = [];
+  for (const { t, k } of rows) {
+    const b = out[out.length - 1], gap = b ? toMin(t) - toMin(b.times[b.times.length - 1]) : 0;
+    if (b && b.k === k && (!b.step || b.step === gap)) { b.step = gap; b.times.push(t); }
+    else out.push({ k, step: 0, times: [t] });
+  }
+  return out.map((b, i) => ({
+    k: b.k, times: b.times, from: b.times[0], to: b.times[b.times.length - 1],
+    step: b.step || out[i - 1]?.step || out[i + 1]?.step || 30,
+  }));
+}
+
+export function blockTimes({ from, to, step }) {
+  const out = [];
+  for (let n = toMin(from); n <= toMin(to); n += step) out.push(toStr(n));
+  return out;
+}
+
+// 「コートと時間の設定」の保存内容を作る。戻り値は { patch } または { error }
+//   courts: コート名（いまの courtsOf と同じ順。名前を変えたら、試合のコート名も変える）
+//   days:   { 日付: [{ k, from, to, step, times }] }  times = 変更前にその区切りにあった時刻（新しい区切りは []）
+// 区切りの時刻を変えると、入っている試合も順番どおりに新しい時刻へ移る
+export function planSchedule(T, courts, days) {
+  const names = courts.map(c => c.trim()), old = courtsOf(T), patch = {}, saved = {};
+  const ms = list(T.matches).filter(m => isSet(m) && !isOut(m));
+  if (!names.length || names.length > MAX_COURTS) return { error: `コートは1〜${MAX_COURTS}面で決めてください` };
+  if (names.some(c => !c)) return { error: 'コートの名前を入力してください' };
+  if (new Set(names).size !== names.length) return { error: '同じ名前のコートがあります' };
+  for (const c of old.slice(names.length)) {
+    const n = ms.filter(m => m.court === c).length;
+    if (n) return { error: `${c}コートに${n}試合入っています。先に別のコートへ移してください` };
+  }
+  for (const m of ms) {
+    const to = names[old.indexOf(m.court)];
+    if (to !== m.court) patch[`matches.${m.id}.court`] = to;
+  }
+  for (const [date, blocks] of Object.entries(days)) {
+    const [, mo, d] = date.split('-').map(Number), at = `${mo}/${d}`;
+    const used = new Set(ms.filter(m => m.date === date).map(m => m.time));
+    const kept = new Set(blocks.flatMap(b => b.times)), moves = {}, rows = [];
+    for (const r of dayRows(T, date)) if (used.has(r.t) && !kept.has(r.t)) return { error: `${at} ${r.t} に試合が入っているため、その区切りは消せません` };
+    for (const b of blocks) {
+      if (!isTime(b.from) || !isTime(b.to)) return { error: `${at} の時刻を入力してください` };
+      if (!Number.isInteger(b.step) || b.step < 1 || b.step > 240) return { error: `${at} の間隔は1〜240分で入力してください` };
+      if (b.to < b.from) return { error: `${at} の「最後の開始」は「最初の開始」以降にしてください` };
+      const times = blockTimes(b);
+      for (const [i, t] of b.times.entries()) {
+        if (times[i]) moves[t] = times[i];
+        else if (used.has(t)) return { error: `${at} の${times.length}行では、いま入っている試合が収まりません。最後の開始を遅くするか、間隔を短くしてください` };
+      }
+      rows.push(...times.map(t => ({ t, k: b.k })));
+    }
+    const spans = [...blocks].sort((a, b) => (a.from < b.from ? -1 : 1));
+    if (spans.some((b, i) => i && b.from <= blockTimes(spans[i - 1]).pop())) return { error: `${at} の区切りの時間が重なっています` };
+    for (const m of ms) if (m.date === date && moves[m.time] !== m.time) patch[`matches.${m.id}.time`] = moves[m.time];
+    if (rows.length) saved[date] = rows.sort((a, b) => (a.t < b.t ? -1 : 1));
+  }
+  patch.schedule = { courts: names, days: saved };
+  return { patch };
+}
+
+// 表の1行（時刻）を変える。戻り値は { rows, moves: { 前の時刻: 新しい時刻 } } または { error }
+//   shift: 後の時刻も同じだけずらす / follow: 区切りを変えたとき、後の時刻も同じ区切りにする
+export function editRow(rows, t, { to, shift, k, follow }) {
+  const by = toMin(to) - toMin(t), was = rows.find(r => r.t === t)?.k, moves = {}, out = [];
+  for (const r of rows) {
+    const me = r.t === t, later = r.t > t, n = toMin(r.t) + (me || (shift && later) ? by : 0);
+    if (n < 0 || n >= 1440) return { error: '0:00〜23:59に収まらない時刻があります' };
+    if (toStr(n) !== r.t) moves[r.t] = toStr(n);
+    out.push({ t: toStr(n), k: me || (follow && later && k !== was) ? k : r.k });
+  }
+  if (new Set(out.map(r => r.t)).size !== out.length) return { error: 'ほかの行と同じ時刻になります' };
+  return { rows: out.sort((a, b) => (a.t < b.t ? -1 : 1)), moves };
+}
+
+// 表の保存用。date の行を rows に置き換えた schedule を作る
+export function withRows(T, date, rows) {
+  const days = { ...T.schedule?.days, [date]: rows.map(({ t, k }) => ({ t, k })) };
+  return { courts: courtsOf(T), days };
+}
+
+// その時刻・コートに入れられない理由。問題がなければ ''
+export function slotProblem(T, R, { id, date, time, court, h, a }) {
+  if (!date || !time || !court) return '';
+  const same = list(T.matches).filter(m => m.id !== id && isSet(m) && !isOut(m) && m.date === date && m.time === time);
+  if (same.some(m => m.court === court)) return `${time} の${court}コートには、もう試合が入っています`;
+  const mine = [h, a].map(x => R.side(x).id).filter(Boolean);
+  const hit = same.flatMap(m => [m.h, m.a]).map(x => R.side(x).id).find(x => x && mine.includes(x));
+  return hit ? `「${T.teams[hit].name}」は、${time} に別のコートで試合があります` : '';
+}
+
+// 未定の試合を、区切りの合う空いたマスへ順番に入れる。戻り値は { placed: { 試合id: { date, time, court } }, rest: [試合id] }
+//   同じ時刻に同じチームは入れず、連戦もできるだけ避ける。
+//   「試合1の勝者」などの枠がある試合は、元の試合より後の時刻にだけ入れる
+export function planSlots(T, items) {
+  const all = new Map([...list(T.matches), ...items].map(m => [m.id, m]));
+  const at = new Map(), taken = new Set(), busy = new Map(), placed = {}, courts = courtsOf(T);
+  const teams = m => [m.h, m.a].map(teamOf).filter(Boolean);
+  const from = m => [m.h, m.a].filter(r => /^[WL]:/.test(r || '')).map(r => r.slice(2));
+  const put = (m, now, court) => {
+    at.set(m.id, now);
+    taken.add(`${now} ${court}`);
+    busy.set(now, new Set([...(busy.get(now) || []), ...teams(m)]));
+  };
+  for (const m of all.values()) if (isSet(m) && !isOut(m)) put(m, `${m.date} ${m.time}`, m.court);
+  const queue = items.filter(m => !isSet(m) && !isOut(m));
+  const fits = (m, now) =>
+    from(m).every(id => !all.has(id) || isOut(all.get(id)) || at.get(id) < now)
+    && [...at].every(([id, t]) => t > now || !from(all.get(id)).includes(m.id));
+  for (const date of cupDates(T)) {
+    let prev = new Set();
+    for (const row of dayRows(T, date)) {
+      const now = `${date} ${row.t}`;
+      for (const court of courts) {
+        if (taken.has(`${now} ${court}`)) continue;
+        const ok = m => m.k === row.k && !teams(m).some(t => busy.get(now)?.has(t)) && fits(m, now);
+        let i = queue.findIndex(m => ok(m) && !teams(m).some(t => prev.has(t)));
+        if (i < 0) i = queue.findIndex(ok);
+        if (i < 0) break;
+        const [m] = queue.splice(i, 1);
+        placed[m.id] = { date, time: row.t, court };
+        put(m, now, court);
+      }
+      prev = busy.get(now) || new Set();
+    }
+  }
+  return { placed, rest: queue.map(m => m.id) };
 }
 
 // チームの色の候補
@@ -333,11 +489,11 @@ export const PLACE_PRESETS = [
   ['quad', '4リーグ×4チーム・24試合で1〜16位を決定'],
 ];
 
-// グループ名の頭の文字（Aリーグ → A）。英字がなければ並び順で A, B, C…
+// グループの文字（Aリーグ・U12 Aリーグ・Group A → A）。1文字だけの英字がなければ並び順で A, B, C…
 export function groupLetters(T) {
   return list(T.groups).map((g, i) => {
-    const m = String(g.name || '').normalize('NFKC').match(/[A-Za-z]/);
-    return { id: g.id, name: g.name, letter: m ? m[0].toUpperCase() : String.fromCharCode(65 + i), n: list(T.teams).filter(t => t.g === g.id).length };
+    const m = String(g.name || '').normalize('NFKC').match(/(?:^|[^A-Za-z])([A-Za-z])(?![A-Za-z0-9]|[-‐−]\d)/);
+    return { id: g.id, name: g.name, letter: m ? m[1].toUpperCase() : String.fromCharCode(65 + i), n: list(T.teams).filter(t => t.g === g.id).length };
   });
 }
 
@@ -356,22 +512,23 @@ export function buildPlacement(T, bid, preset, start = 1) {
   const S = start;
   if (preset === 'same') {
     if (gs.length < 2) return { error: 'リーグ（グループ）が2つ以上必要です' };
-    const max = Math.max(...gs.map(g => g.n));
-    for (let r = 1; r <= max; r++) {
+    if (gs.length % 2) return { error: 'この形式は、リーグの数が2つ・4つなどの偶数のときに使えます' };
+    let base = S;
+    for (let r = 1; r <= Math.max(...gs.map(g => g.n)); r++) {
+      // 2リーグなら 1位どうしが1・2位、2位どうしが3・4位…。人数の違いで相手がいない順位は不戦勝にする
       const has = gs.map((g, i) => i).filter(i => gs[i].n >= r);
-      for (let k = 0; k + 1 < has.length; k += 2) {
-        const [x, y] = [has[k], has[k + 1]];
-        // 2リーグなら 1位どうしが1・2位、2位どうしが3・4位…
-        const base = S + (r - 1) * (has.length - (has.length % 2)) + k * 2;
-        add(`${r}位決定戦`, G(x, r), G(y, r), base, base + 1);
+      for (let k = 0; k < has.length; k += 2) {
+        add(`${r}位決定戦`, G(has[k], r), k + 1 < has.length ? G(has[k + 1], r) : 'BYE', base + k, base + k + 1);
       }
+      base += has.length;
     }
-    if (!no || no === 1) return { error: '順位決定戦を作れる組み合わせがありません' };
-    return { matches: out, size: Object.keys(out).length * 2 };
+    if (no === 1) return { error: '順位決定戦を作れる組み合わせがありません' };
+    return { matches: out, size: base - S };
   }
   if (preset === 'cw-upper' || preset === 'cw-lower') {
     if (gs.length < 4) return { error: 'リーグ（グループ）が4つ必要です' };
     const lower = preset === 'cw-lower';
+    if (gs.slice(0, 4).some(g => g.n < (lower ? 4 : 2))) return { error: `この形式は、4つのリーグにそれぞれ${lower ? 4 : 2}チーム以上必要です` };
     const first = lower
       ? [[G(0, 3), G(1, 4)], [G(2, 3), G(3, 4)], [G(0, 4), G(1, 3)], [G(2, 4), G(3, 3)]]
       : [[G(0, 1), G(1, 2)], [G(0, 2), G(1, 1)], [G(2, 1), G(3, 2)], [G(2, 2), G(3, 1)]];
@@ -391,6 +548,7 @@ export function buildPlacement(T, bid, preset, start = 1) {
   }
   if (preset === 'quad') {
     if (gs.length < 4) return { error: 'リーグ（グループ）が4つ必要です' };
+    if (gs.slice(0, 4).some(g => g.n < 4)) return { error: 'この形式は、4つのリーグにそれぞれ4チーム以上必要です' };
     // 写真4・5の「順位別トーナメント」と同じ試合番号・組み合わせ
     const m = {};
     m[1] = add('9〜16位 1回戦', G(0, 3), G(1, 4));   // A3 vs B4
@@ -420,6 +578,26 @@ export function buildPlacement(T, bid, preset, start = 1) {
     return { matches: out, size: 16 };
   }
   return { error: '形式を選んでください' };
+}
+
+// 順位別トーナメントの最終順位の始まり（順位が決まる試合がなければ null）
+export function placeStart(T, bid) {
+  const ranks = bracketMatches(T, bid).filter(m => m.pw).flatMap(m => [m.pw, m.pl]);
+  return ranks.length ? Math.min(...ranks) : null;
+}
+
+// 最終順位の始まりを変えたとき、各試合の順位と「9・10位決定戦」などの呼び名をずらす変更を作る
+export function shiftPlacement(T, bid, start) {
+  const by = start - (placeStart(T, bid) ?? start), p = {};
+  if (!by) return p;
+  for (const m of bracketMatches(T, bid)) {
+    if (!m.pw) continue;
+    p[`matches.${m.id}.pw`] = m.pw + by;
+    p[`matches.${m.id}.pl`] = m.pl + by;
+    const name = `${m.pw}・${m.pl}位決定戦`;
+    if ((m.rn || '').startsWith(name)) p[`matches.${m.id}.rn`] = `${m.pw + by}・${m.pl + by}位決定戦${m.rn.slice(name.length)}`;
+  }
+  return p;
 }
 
 // 審判の表示名。T:チームid / S:枠（A1など） / それ以外は入力した文字そのまま
@@ -534,3 +712,41 @@ export function parseRules(text) {
 
 // 新しく作るカップ戦（予選リーグ）とトーナメントの試合形式の初期値。15分ハーフ（休憩3分）
 export const DEFAULT_PLAY_FORMAT = Object.freeze({ kind: 'half', min: 15, brk: 3 });
+
+// ---------- 読み込んだデータの確認 ----------
+//
+// 想定外の形の値が1つあっても画面全体が止まらないよう、読み込んだ直後に型をそろえる。
+
+const str = v => typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '';
+const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi ? v : undefined;
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const each = (map, f) => Object.fromEntries(Object.entries(isObj(map) ? map : {}).filter(([, v]) => isObj(v)).map(([id, v]) => [id, f(v)]));
+const cupInfo = c => ({ name: str(c.name), start: isDate(str(c.start)) ? c.start : '', end: isDate(str(c.end)) ? c.end : '', venue: str(c.venue), category: str(c.category) });
+
+export const cleanIndex = items => each(items, cupInfo);
+
+export function cleanCup(T) {
+  if (!isObj(T)) return null;
+  const order = v => isNum(v.order) ? v.order : 0;
+  const matches = each(T.matches, m => ({
+    k: m.k, h: str(m.h), a: str(m.a), ref: str(m.ref), court: str(m.court),
+    date: isDate(str(m.date)) ? m.date : '', time: isTime(str(m.time)) ? m.time : '',
+    hs: int(m.hs, 0, 99), as: int(m.as, 0, 99), hp: int(m.hp, 0, 99), ap: int(m.ap, 0, 99),
+    ...(m.k === 'g' ? { g: str(m.g) } : { b: str(m.b), r: int(m.r, 0, 9), i: int(m.i, 0, 99), no: int(m.no, 0, 999), third: m.third === true, rn: str(m.rn), pw: int(m.pw, 1, 400), pl: int(m.pl, 1, 400) }),
+  }));
+  const sch = isObj(T.schedule) ? T.schedule : {};
+  return {
+    ...cupInfo(T),
+    win: int(T.win, 0, 9) ?? 3, draw: int(T.draw, 0, 9) ?? 1, loss: int(T.loss, 0, 9) ?? 0,
+    leaguePlay: isObj(T.leaguePlay) ? T.leaguePlay : undefined, leagueRules: str(T.leagueRules),
+    teams: each(T.teams, t => ({ name: str(t.name), color: str(t.color), g: str(t.g), order: order(t) })),
+    groups: each(T.groups, g => ({ name: str(g.name), order: order(g) })),
+    brackets: each(T.brackets, b => ({ name: str(b.name), size: int(b.size, 0, 400) ?? 0, start: int(b.start, 1, 200) ?? 1, order: order(b), fmt: str(b.fmt), play: isObj(b.play) ? b.play : undefined, rules: str(b.rules) })),
+    matches: Object.fromEntries(Object.entries(matches).filter(([, m]) => m.k === 'g' || m.k === 'b')),
+    schedule: {
+      courts: [...new Set((Array.isArray(sch.courts) ? sch.courts : []).map(str).filter(Boolean))].slice(0, MAX_COURTS),
+      days: Object.fromEntries(Object.entries(isObj(sch.days) ? sch.days : {}).filter(([d]) => isDate(d)).map(([d, rows]) =>
+        [d, (Array.isArray(rows) ? rows : []).filter(r => isObj(r) && isTime(str(r.t))).map(r => ({ t: r.t, k: r.k === 'b' ? 'b' : 'g' }))])),
+    },
+  };
+}

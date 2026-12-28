@@ -2,23 +2,60 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Googleでログインし、メールアドレスが確認済みの人なら誰でも登録・編集・削除できる。
-    function isAdmin() {
+    // 管理者（編集できる人を決める人）のGoogleアカウント。小文字で書く。
+    // このファイルは公開されるため、実際のアドレスはFirebaseコンソール側だけに書いてください。
+    function ownerEmail() {
+      return 'owner@example.com';
+    }
+
+    function isGoogle() {
       return request.auth != null
         && request.auth.token.email_verified == true
         && request.auth.token.firebase.sign_in_provider == 'google.com';
     }
+    function isOwner() {
+      return isGoogle() && request.auth.token.email.lower() == ownerEmail();
+    }
+    // 管理者がアプリの「編集できる人」で許可したアカウント
+    function isMember() {
+      let email = request.auth.token.email.lower();
+      return exists(/databases/$(database)/documents/members/$(email));
+    }
+    function isEditor() {
+      return isOwner() || (isGoogle() && isMember());
+    }
 
     match /meta/index {
       allow get: if true;
-      allow write: if isAdmin();
+      allow write: if isEditor();
     }
+    // 中身のない場所。アプリは、読めるかどうかで編集者・管理者かを判定する
     match /meta/admin {
-      allow get: if isAdmin();
+      allow get: if isEditor();
+    }
+    match /meta/owner {
+      allow get: if isOwner();
     }
     match /tournaments/{id} {
       allow get: if true;
-      allow list, write: if isAdmin();
+      allow list, write: if isEditor();
+    }
+
+    // 編集を許可したアカウント。管理者だけが見て、変えられる
+    match /members/{email} {
+      allow read, write: if isOwner();
+    }
+    // 編集の許可の申請。1人1件で、自分のアドレスでしか出せない。許可する・断るは管理者だけ
+    match /requests/{uid} {
+      allow get: if isOwner() || (isGoogle() && request.auth.uid == uid);
+      allow list, delete: if isOwner();
+      allow create: if isGoogle()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['email', 'name', 'at'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 100
+        && request.resource.data.at == request.time;
     }
   }
 }

@@ -2,7 +2,10 @@
 //
 //   tournaments/{id}  大会1つ分のデータをまとめた1件（読み取り回数を減らすため）
 //   meta/index        大会一覧
-//   meta/admin        Googleでログインした編集者だけが読める場所。読めるかどうかで編集できるかを判定する
+//   meta/admin        編集できる人だけが読める場所。読めるかどうかで編集できるかを判定する
+//   meta/owner        管理者だけが読める場所。読めるかどうかで管理者かを判定する
+//   members/{email}   管理者が編集を許可したGoogleアカウント。管理者だけが読み書きできる
+//   requests/{uid}    編集の許可の申請。本人が作り、管理者が許可するか断ると消える
 //
 // update の patch は { 'matches.m1.hs': 3, 'teams.t1': DEL } のような「場所: 値」の形
 
@@ -11,6 +14,13 @@ import { TEST_TOURNAMENTS } from './testdata.js';
 
 export const DEL = Symbol('delete');
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/';
+
+// 許可の記録に使うメールアドレスの形（前後の空白を取り、半角の小文字にする）。メールアドレスでなければ ''
+export function memberKey(text) {
+  const s = String(text ?? '').normalize('NFKC').trim().toLowerCase();
+  return /^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(s) ? s : '';
+}
+
 const pick = ({ name, start, end, venue, category }) => ({ name, start, end, venue, category });
 
 export const createStore = () => firebaseConfig ? firebaseStore(firebaseConfig) : demoStore();
@@ -30,7 +40,7 @@ function demoStore() {
   };
   return {
     mode: 'demo',
-    onAuth: cb => cb({ user: null, admin: true }),
+    onAuth: cb => cb({ user: null, admin: true, owner: false }),
     onIndex(cb) { tellIndex = () => cb(index()); tellIndex(); },
     onTournament(id, cb) {
       tellDoc = () => cb(db[id] ? copy(db[id]) : null, {});
@@ -67,14 +77,44 @@ async function firebaseStore(config) {
   return {
     mode: 'firebase',
     onAuth(cb) {
+      const canRead = name => F.getDocFromServer(F.doc(db, 'meta', name)).then(() => true, e => {
+        if (e.code === 'permission-denied') return false;
+        throw e;
+      });
       A.onAuthStateChanged(auth, async user => {
-        if (!user) return cb({ user: null, admin: false });
-        let admin = false, error = null;
-        try { await F.getDocFromServer(F.doc(db, 'meta', 'admin')); admin = true; }
-        catch (e) { if (e.code !== 'permission-denied') error = e; }
-        if (auth.currentUser === user) cb({ user, admin, error });
+        if (!user) return cb({ user: null, admin: false, owner: false });
+        let admin = false, owner = false, requested = false, error = null;
+        try {
+          [admin, owner] = await Promise.all([canRead('admin'), canRead('owner')]);
+          if (!admin) requested = (await F.getDocFromServer(F.doc(db, 'requests', user.uid))).exists();
+        } catch (e) { error = e; }
+        if (auth.currentUser === user) cb({ user, admin, owner, requested, error });
       });
     },
+    // 編集できる人と、許可の申請（管理者だけが読める）
+    onAccess(cb, fail) {
+      const now = {}, tell = () => { if (now.members && now.requests) cb(now); };
+      const watch = (name, read) => F.onSnapshot(F.collection(db, name), s => { now[name] = s.docs.map(read); tell(); }, fail);
+      const stops = [
+        watch('members', d => ({ email: d.id, name: String(d.data().name || '') })),
+        watch('requests', d => ({ uid: d.id, email: String(d.data().email || ''), name: String(d.data().name || '') })),
+      ];
+      return () => stops.forEach(stop => stop());
+    },
+    // 編集の許可を申請する。アドレスは本人のものしか書けない（firestore.rules で確かめる）
+    request() {
+      const { uid, email, displayName } = auth.currentUser;
+      return F.setDoc(F.doc(db, 'requests', uid), { email, name: (displayName || '').slice(0, 100), at: F.serverTimestamp() });
+    },
+    // 編集を許可する。申請からの許可なら uid があり、その申請も消す
+    allow({ uid, email, name = '' }) {
+      const b = F.writeBatch(db);
+      b.set(F.doc(db, 'members', memberKey(email)), { name, at: F.serverTimestamp() });
+      if (uid) b.delete(F.doc(db, 'requests', uid));
+      return b.commit();
+    },
+    deny: uid => F.deleteDoc(F.doc(db, 'requests', uid)),
+    revoke: email => F.deleteDoc(F.doc(db, 'members', email)),
     login: () => A.signInWithPopup(auth, new A.GoogleAuthProvider()),
     logout: () => A.signOut(auth),
     onIndex(cb, fail) {

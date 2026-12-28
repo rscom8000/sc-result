@@ -60,15 +60,18 @@ test('総当たりは全組み合わせが1回ずつ', () => {
   }
 });
 
-test('時間割は同時刻に同じチーム・同じコートを重ねない', () => {
+test('日程の自動割り当ては同時刻に同じチーム・同じコートを重ねない', () => {
   const T = league(8, []);
-  const { placed, rest } = L.assignTimes(T, L.missingPairs(T, 'g'), { date: 'd', from: '09:00', last: '18:00', step: 40, courts: ['1', '2', '3'] });
-  assert.equal(placed.length + rest.length, 28);
-  assert.equal(rest.length, 0);
-  const bySlot = Map.groupBy(placed, p => p.time);
-  for (const ps of bySlot.values()) {
-    assert.equal(new Set(ps.flatMap(p => [p.h, p.a])).size, ps.length * 2);
-    assert.equal(new Set(ps.map(p => p.court)).size, ps.length);
+  T.start = T.end = '2026-12-27';
+  T.schedule = { courts: ['1', '2', '3'], days: { '2026-12-27': L.blockTimes({ from: '09:00', to: '18:00', step: 40 }).map(t => ({ t, k: 'g' })) } };
+  const items = L.missingPairs(T, 'g').map(([h, a], i) => ({ id: 'n' + i, k: 'g', g: 'g', h: 'T:' + h, a: 'T:' + a }));
+  const { placed, rest } = L.planSlots(T, items);
+  assert.equal(items.length, 28);
+  assert.deepEqual(rest, []);
+  const bySlot = Map.groupBy(items, m => placed[m.id].time);
+  for (const ms of bySlot.values()) {
+    assert.equal(new Set(ms.flatMap(m => [m.h, m.a])).size, ms.length * 2);
+    assert.equal(new Set(ms.map(m => placed[m.id].court)).size, ms.length);
   }
 });
 

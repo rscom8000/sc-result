@@ -18,8 +18,10 @@
   --num: "Barlow Condensed", "Arial Narrow", sans-serif;
 }
 * { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 500 16px/1.6 "Zen Kaku Gothic New", "Hiragino Sans", "Noto Sans JP", sans-serif; overflow-x: clip; }
 h1, h2, h3, p { margin: 0; }
+p { text-wrap: pretty; }
 h1 { font-size: 23px; line-height: 1.28; font-weight: 900; letter-spacing: .01em; }
 h2 { font-size: 19px; line-height: 1.35; font-weight: 900; }
 a { color: var(--link); }
@@ -79,19 +81,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* 絞り込み */
 .dates { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 12px; }
 .dates button { flex: none; min-height: 48px; padding: 4px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font-weight: 700; line-height: 1.2; cursor: pointer; }
-.dates button[aria-pressed=true], .seg button[aria-pressed=true] { background: var(--navy); border-color: var(--navy); color: #fff; }
+.dates button[aria-pressed=true] { background: var(--navy); border-color: var(--navy); color: #fff; }
 .filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 20px; }
-.filters .seg { grid-column: 1 / -1; }
-.seg { display: grid; grid-template-columns: 1fr 1fr; border-radius: 8px; overflow: hidden; background: var(--soft); border: 1px solid var(--line); }
-.seg button { border: 0; background: transparent; min-height: 44px; font-weight: 700; cursor: pointer; }
-select, input, textarea { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font-size: 16px; }
-@media (min-width: 700px) { .filters { grid-template-columns: 1fr 1fr 200px; } .filters .seg { grid-column: auto; } }
+select, input, textarea { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font-size: 16px; text-overflow: ellipsis; }
+select { padding-inline: 8px 4px; }
 
 /* 試合 */
-.slot { display: grid; grid-template-columns: 54px 1fr; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
-.slot > time { font: 700 23px/1.1 var(--num); color: var(--navy); padding-top: 6px; }
-@media (prefers-color-scheme: dark) { .slot > time { color: var(--sky-bright); } }
-.slot > div { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+.cards { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
 .match { display: block; width: 100%; text-align: start; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: 0 1px 2px rgba(19, 29, 58, .05); padding: 9px 11px 10px; }
 button.match { cursor: pointer; }
 button.match:hover { border-color: var(--sky); }
@@ -110,14 +106,6 @@ button.match:hover { border-color: var(--sky); }
 
 .scroll { overflow-x: auto; border-radius: 8px; }
 table { border-collapse: collapse; width: 100%; }
-.grid { min-width: calc(58px + var(--n) * 196px); table-layout: fixed; }
-.grid th { font-size: 14px; padding: 9px 4px; background: var(--navy); color: #fff; }
-.grid th:first-child, .grid td:first-child { width: 58px; position: sticky; left: 0; z-index: 1; }
-.grid td { vertical-align: top; padding: 5px; border-bottom: 1px solid var(--line); }
-.grid td:first-child { background: var(--bg); font: 700 20px/1.2 var(--num); padding-top: 12px; }
-.grid .match + .match { margin-top: 6px; }
-.grid .match { font-size: 14px; }
-.grid .info span:last-child { display: none; }
 @media (max-width: 430px) { #tabs div { padding: 0 2px; } #tabs a { font-size: 14px; padding: 12px 6px; } }
 
 /* 順位表 */
@@ -129,7 +117,6 @@ table { border-collapse: collapse; width: 100%; }
 .rank .tn { display: block; width: max-content; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: min(60vw, 360px); }
 .rank th.name { background: var(--soft); }
 .rank td.name { font: 700 15px/1.35 "Zen Kaku Gothic New", "Hiragino Sans", "Noto Sans JP", sans-serif; }
-.name .form-inline { display: none; }
 .name > span { display: grid; grid-template-columns: max-content max-content max-content; gap: 7px; align-items: center; }
 .name em { font: 700 21px/1 var(--num); text-align: center; color: var(--navy); }
 @media (prefers-color-scheme: dark) { .name em { color: var(--sky-bright); } }
@@ -173,18 +160,30 @@ dialog::backdrop { background: rgba(10, 17, 36, .74); }
 dialog form { padding: 18px 16px 16px; display: grid; gap: 14px; }
 dialog label, dialog .field { display: grid; gap: 4px; font-size: 14px; font-weight: 700; }
 dialog .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
+/* トーナメントの名前と最終順位の始まり。長い名前が切れないよう、名前のほうを広くする */
+dialog .two:has(> label > #f-start[type=number]) { grid-template-columns: minmax(0, 1fr) 114px; }
+dialog .two:has(> label > #f-start[type=number]) input { padding-inline: 8px; }
+#f-fmt { letter-spacing: -.04em; }
 dialog .three { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; align-items: end; }
 dialog .foot { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+dialog .foot .btn { white-space: nowrap; }
 dialog .foot .danger { margin-inline-end: auto; }
+@media (max-width: 480px) {
+  dialog .foot .btn { padding-inline: 11px; }
+  .filters select { padding-inline: 6px 2px; letter-spacing: -.04em; }
+  .bar .btn { padding-inline: 11px; font-size: 15px; }
+}
 dialog .err { color: var(--red-text); font-weight: 700; font-size: 14px; }
 dialog .err:empty { display: none; }
 dialog label.check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
-.check input { width: 22px; min-height: 22px; height: 22px; accent-color: var(--sky); }
+.check input { flex: none; width: 22px; min-height: 22px; height: 22px; accent-color: var(--sky); }
 input[type=color] { padding: 4px; }
-input[type=date], input[type=time] { -webkit-appearance: none; appearance: none; min-width: 0; }
+input[type=date], input[type=time] { -webkit-appearance: none; appearance: none; min-width: 0; height: 44px; }
 details summary { font-weight: 700; min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--link); }
 details[open] > div { display: grid; gap: 14px; }
 .score { display: grid; gap: 10px; }
+/* 開いたときの最初の位置にするだけで、操作する場所ではないので枠を出さない */
+#people:focus-visible { outline: none; }
 .score .row { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; }
 .score .row > span { font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
 .step { display: grid; grid-template-columns: 48px 58px 48px; }
@@ -193,7 +192,7 @@ details[open] > div { display: grid; gap: 14px; }
 .step input { border-radius: 0; border-inline: 0; text-align: center; font: 700 28px/1 var(--num); min-height: 52px; padding: 0; appearance: textfield; }
 .step input::-webkit-inner-spin-button { display: none; }
 
-#toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--navy-deep); color: #fff; border: 1px solid rgba(201, 198, 125, .45); padding: 12px 18px; border-radius: 8px; font-size: 14px; font-weight: 700; width: max-content; max-width: calc(100vw - 32px); z-index: 20; box-shadow: 0 6px 20px rgba(0, 0, 0, .3); }
+#toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--navy-deep); color: #fff; border: 1px solid rgba(201, 198, 125, .45); padding: 12px 18px; border-radius: 8px; font-size: 14px; font-weight: 700; width: max-content; height: auto; max-width: calc(100vw - 32px); margin: 0; right: auto; top: auto; z-index: 20; box-shadow: 0 6px 20px rgba(0, 0, 0, .3); }
 #toast:empty { display: none; }
 footer { max-width: 1080px; margin: 0 auto; padding: 0 16px 40px; }
 @media (min-width: 700px) {
@@ -230,24 +229,41 @@ dialog.poster-dlg { width: min(560px, calc(100vw - 24px)); }
 .poster-preview-wrap:not(:has(img)) { min-height: 280px; background: var(--soft); border-radius: 10px; }
 .poster-preview-wrap img { display: block; width: 100%; height: auto; border-radius: 4px; box-shadow: 0 4px 18px rgba(13, 24, 52, .22); }
 .poster-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.poster-actions .btn { flex: 1 1 160px; }
+.poster-actions .btn { flex: 1 1 160px; padding-inline: 8px; white-space: nowrap; }
 .poster-note { font-size: 12.5px; color: var(--sub); line-height: 1.5; }
 
 /* 印刷専用シート */
 #print-sheet { display: none; }
 @media print {
-  /* @page の margin: 0（js/poster.js）と合わせて、用紙の端まで印刷する */
-  @page { margin: 0; }
-  html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; width: 100% !important; height: 100% !important; overflow: hidden !important; }
-  body > :not(#print-sheet) { display: none !important; }
-  dialog { display: none !important; }
-  #print-sheet { display: block !important; position: fixed !important; inset: 0 !important; width: 100% !important; height: 100% !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; page-break-after: avoid; break-after: avoid; }
-  #print-sheet img { display: block !important; width: 100% !important; height: 100% !important; object-fit: fill !important; margin: 0 !important; border: 0 !important; page-break-inside: avoid; break-inside: avoid; }
+  /* ポスターの画面を開いているあいだ（html.poster-print）は、ポスターだけを用紙の端まで印刷する。@page は js/poster.js */
+  .poster-print, .poster-print body { margin: 0 !important; padding: 0 !important; background: #fff !important; width: 100% !important; height: 100% !important; overflow: hidden !important; }
+  .poster-print body > :not(#print-sheet) { display: none !important; }
+  .poster-print #print-sheet { display: block !important; position: fixed !important; inset: 0 !important; width: 100% !important; height: 100% !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; break-after: avoid; }
+  .poster-print #print-sheet img { display: block !important; width: 100% !important; height: 100% !important; object-fit: fill !important; margin: 0 !important; border: 0 !important; break-inside: avoid; }
+
+  /* それ以外の画面は、操作ボタンを省いて表の全体を紙の幅に収める */
+  :root { color-scheme: light; }
+  #tabs, #foot, #toast, dialog, .notice, .place-note, .bar, .dates, .filters, .brand, .head-actions, .head-row .link, .cup-del, .grid-hint, .grid-help, .guide, .slot-add { display: none !important; }
+  #head { color: var(--ink); background: none; }
+  .head-in .meta { color: var(--sub); text-shadow: none; }
+  /* 背景色を省く設定でも、見出し・得点・チームの色が消えないようにする */
+  .grid th, .rank th, .pt b, .kit, .form i, .final li.top { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .time-btn { color: inherit !important; text-decoration: none !important; }
+  main { padding: 12px 0; max-width: none; }
+  .scroll { overflow: visible !important; }
+  .grid, .rank { width: 100% !important; min-width: 0 !important; }
+  .grid th:not(:first-child), .grid td:not(:first-child) { width: auto !important; }
+  .grid tr, .match, .place-list li { break-inside: avoid; }
+  .grid .side .nm { white-space: normal !important; overflow-wrap: anywhere !important; }
 }
 
-/* 審判 */
-.match .ref { margin-top: 5px; font-size: 12px; color: var(--sub); text-align: end; overflow-wrap: anywhere; }
-#f-reftext { margin-top: 6px; }
+/* 審判。長いチーム名は途中で切らず、名前ごと次の行に送る */
+.match .ref { display: flex; justify-content: flex-end; gap: 4px; margin-top: 5px; font-size: 12px; word-spacing: -1px; color: var(--sub); }
+.ref > span { flex: none; }
+.ref div > span { display: block; }
+.ref .kit { display: inline-block; width: 10px; height: 13px; vertical-align: -2px; }
+.ref b { display: inline-block; max-width: 100%; color: var(--ink); word-spacing: 0; overflow-wrap: anywhere; }
+.new-text { margin-top: 6px; }
 
 /* 順位別トーナメント */
 .place-note { margin: -4px 0 10px; }
@@ -266,7 +282,7 @@ dialog.poster-dlg { width: min(560px, calc(100vw - 24px)); }
   .rank .name { position: sticky; left: 0; z-index: 2; width: 1%; white-space: nowrap; background: var(--card); padding: 9px 6px 9px 6px; border-right: 1px solid var(--line); box-shadow: 4px 0 6px -4px rgba(19, 29, 58, .25); }
   .rank th.name { background: var(--soft); }
   .rank td.name { font-size: 14px; line-height: 1.3; }
-  .rank .name > span { grid-template-columns: max-content max-content max-content; gap: 5px; }
+  .rank .name > span { gap: 5px; }
   .rank .name .kit { width: 11px; height: 15px; }
   .rank .name em { font-size: 19px; }
   .rank .tn { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 52vw; }
@@ -276,27 +292,43 @@ dialog.poster-dlg { width: min(560px, calc(100vw - 24px)); }
 }
 .rank .tn { min-width: 0; }
 
-/* 表表示：コートごとに十分な幅を取り、横スクロールで見る。チーム名は1行 */
+/* 日程・結果の表：時刻 × コート。コートごとに十分な幅を取り、横スクロールで見る。チーム名は1行 */
 .scroll.fit { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
-.grid { width: calc(56px + var(--n) * 276px); min-width: 100%; table-layout: fixed; }
-.grid th:first-child, .grid td:first-child { width: 56px; position: sticky; left: 0; z-index: 2; }
+.grid { width: calc(60px + var(--n) * 276px); min-width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+.grid th { font-size: 14px; padding: 9px 4px; background: var(--navy); color: #fff; }
+.grid td { vertical-align: top; border-bottom: 1px solid var(--line); }
+.grid th:first-child, .grid td:first-child { width: 60px; position: sticky; left: 0; z-index: 2; }
 .grid th:not(:first-child), .grid td:not(:first-child) { width: 276px; }
-.grid td:first-child { background: var(--bg); border-right: 1px solid var(--line); box-shadow: 4px 0 6px -4px rgba(19, 29, 58, .25); padding: 12px 6px 0 2px; text-align: center; }
-.grid th:first-child { background: var(--navy); border-right: 1px solid rgba(255, 255, 255, .18); }
+.grid th:first-child { border-right: 1px solid rgba(255, 255, 255, .18); }
+.grid td:first-child { background: var(--bg); border-right: 1px solid var(--line); box-shadow: 4px 0 6px -4px rgba(19, 29, 58, .25); padding: 12px 4px 0 2px; font: 700 20px/1.2 var(--num); text-align: center; }
 .grid td:not(:first-child) { padding: 6px; height: 1px; }
-.grid td:not(:first-child) > .match { height: 100%; display: flex; flex-direction: column; }
-.grid .match { font-size: 14px; padding: 8px 10px 8px; }
-.grid .match .info { margin-bottom: 4px; }
+.grid td:not(:first-child) > :only-child { height: 100%; }
+.grid .match { display: flex; flex-direction: column; font-size: 14px; padding: 8px 10px 8px; }
+.grid .match + .match { margin-top: 6px; }
+.grid .match.dim { opacity: .3; }
+.grid .match .info { margin-bottom: 4px; font-size: 11.5px; word-break: keep-all; overflow-wrap: anywhere; }
 .grid .side { grid-template-columns: 12px minmax(0, 1fr) auto; gap: 7px; min-height: 30px; }
-.grid .kit { width: 12px; height: 16px; }
+.grid .side .kit { width: 12px; height: 16px; }
 .grid .side .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
 .grid .pt b { min-width: 30px; font-size: 22px; line-height: 28px; }
 .grid .pt i { font-size: 13px; }
-.grid .match .ref { margin-top: auto; padding-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grid .match .ref { margin-top: auto; padding-top: 4px; }
 .grid-hint { display: none; margin: 0 0 6px; font-size: 12.5px; color: var(--sub); text-align: end; }
 @media (max-width: 699px) { .grid-hint { display: block; } }
+.grid-help { margin: -8px 0 12px; }
 
-.grid { border-collapse: separate; border-spacing: 0; }
+/* 区切り（予選リーグ／決勝トーナメント）の見出し行 */
+.grid .phase th { position: static; width: auto; padding: 0; text-align: start; border: 0; background: var(--sky); }
+.grid .phase.b th { background: var(--gold-deep); color: #1b1a10; }
+.grid .phase span { position: sticky; left: 0; display: inline-block; padding: 6px 12px; font-weight: 900; }
+
+/* 編集者用：空いたマスと時刻のボタン */
+.slot-add { width: 100%; min-height: 64px; border: 1px dashed var(--line); border-radius: 10px; background: none; color: var(--link); font-size: 22px; font-weight: 700; cursor: pointer; }
+.slot-add:hover { background: var(--soft); border-color: var(--sky); }
+.time-btn { width: 100%; min-height: 44px; margin-top: -8px; padding: 0; border: 0; background: none; color: var(--link); font: inherit; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+.add-row { margin-top: 12px; }
+.guide { margin: 0 0 20px; padding: 14px 16px 14px 36px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); display: grid; gap: 10px; }
+.guide b { display: block; }
 
 /* カップ戦一覧の削除ボタン（編集モードでログインした編集者だけ） */
 .cups li { display: flex; align-items: stretch; gap: 8px; }
@@ -311,7 +343,17 @@ dialog.poster-dlg { width: min(560px, calc(100vw - 24px)); }
 /* 試合形式とルール備考 */
 fieldset.play { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px 12px; margin: 0; display: grid; gap: 10px; }
 fieldset.play legend { font-size: 14px; font-weight: 900; padding: 0 4px; }
-fieldset.play [hidden] { display: none; }
+fieldset.play .bar, details .bar { margin: 0; }
+.part, .blks { display: grid; gap: 14px; }
+/* コートと時間の設定 */
+.courts { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; }
+/* 1行目が内容、2行目が間隔、3行目が最初と最後の開始。最後の行は、入りきらなければ「消す」だけを次の行に送る */
+.blk { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.blk label { flex: 1 1 calc(50% - 6px); }
+.blk label:nth-child(1), .blk label:nth-child(2) { flex-basis: 100%; }
+.blk label:nth-child(2) { grid-template-columns: 1fr 1fr; gap: 12px; align-items: center; }
+.blk .sub, .blk .link { white-space: nowrap; }
+.blk .link { margin-left: auto; font-size: 14px; color: var(--red-text); }
 fieldset.play textarea { resize: vertical; min-height: 72px; }
 .play-note { margin: 0 0 12px; padding: 8px 12px; border-left: 4px solid var(--gold-deep); background: var(--soft); border-radius: 6px; font-size: 14px; display: grid; gap: 4px; }
 .play-note span { display: inline-block; margin-right: 8px; font-size: 12px; font-weight: 700; color: var(--sub); }
