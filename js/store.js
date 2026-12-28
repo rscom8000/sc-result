@@ -61,6 +61,7 @@ function demoStore() {
       return save();
     },
     remove(id) { delete db[id]; return save(); },
+    allCups: async () => copy(Object.values(db)),
   };
 }
 
@@ -133,6 +134,8 @@ async function firebaseStore(config) {
         cb(s.exists() ? s.data() : null, { pending: s.metadata.hasPendingWrites, offline: s.metadata.fromCache });
       }, fail);
     },
+    // すべてのカップ戦のデータ（編集者だけが読める）。過去のチーム名を候補に出すために使う
+    allCups: () => F.getDocs(F.collection(db, 'tournaments')).then(s => s.docs.map(d => d.data())),
     create(id, data) {
       const b = F.writeBatch(db);
       b.set(ref(id), data);

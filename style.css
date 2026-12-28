@@ -265,6 +265,33 @@ dialog.poster-dlg { width: min(560px, calc(100vw - 24px)); }
 .ref b { display: inline-block; max-width: 100%; color: var(--ink); word-spacing: 0; overflow-wrap: anywhere; }
 .new-text { margin-top: 6px; }
 
+/* 過去のチーム名の候補。入力している行のすぐ下（狭いときは上）に重ねて出す */
+.suggest { position: fixed; z-index: 5; overflow-y: auto; scroll-padding-bottom: 46px; border: 1px solid var(--sky); border-radius: 8px; background: var(--card); box-shadow: 0 8px 24px rgba(10, 18, 40, .3); }
+.suggest button { display: block; width: 100%; min-height: 44px; padding: 8px 12px; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; cursor: pointer; }
+.suggest [role=option]:first-child { border-top: 0; }
+.suggest .close { position: sticky; bottom: 0; background: var(--card); color: var(--link); font-size: 14px; text-align: center; }
+.suggest button:hover, .suggest [aria-selected=true] { background: var(--soft); }
+
+/* 組み合わせを決める画面：上に「置いていないチーム」、下にリーグの枠。スクロールしても、上は見えたままにする */
+.add-item { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+.add-item:focus-visible { outline: none; }
+.board { display: grid; gap: 14px; }
+.board h3 { font-size: 14px; }
+.pool { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-height: 38dvh; overflow-y: auto; padding: 10px; border: 1px dashed var(--sub); border-radius: 10px; background: var(--card); }
+.pool h3, .pool p, .pool .link { width: 100%; }
+.pool .link { text-align: start; min-height: 32px; font-size: 14px; }
+.leagues { display: grid; grid-template-columns: repeat(auto-fit, minmax(136px, 1fr)); gap: 14px 10px; align-items: start; }
+.leagues section { display: grid; gap: 6px; }
+.place { display: grid; grid-template-columns: 24px 1fr; gap: 6px; align-items: center; border-radius: 8px; }
+.place b { font: 700 18px/1 var(--num); text-align: center; color: var(--sub); }
+.item, .vacant { min-height: 44px; padding: 5px 9px; border-radius: 8px; font-size: 14px; font-weight: 700; line-height: 1.3; text-align: start; cursor: pointer; }
+.item { display: grid; grid-template-columns: 14px 1fr; gap: 7px; align-items: center; border: 1px solid var(--line); background: var(--card); box-shadow: 0 1px 3px rgba(19, 29, 58, .16); overflow-wrap: anywhere; cursor: grab; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.vacant { border: 1px dashed var(--line); background: none; color: var(--sub); font-weight: 500; }
+.item[aria-pressed=true] { background: var(--navy); border-color: var(--navy); color: #fff; outline: 3px solid var(--gold-deep); }
+.item.lifted { opacity: .35; }
+.item.ghost { position: fixed; left: 0; top: 0; z-index: 6; margin: 0; pointer-events: none; border-color: var(--sky); box-shadow: 0 8px 20px rgba(10, 18, 40, .4); }
+.over { background: var(--soft); outline: 2px solid var(--sky); }
+
 /* 順位別トーナメント */
 .place-note { margin: -4px 0 10px; }
 .place-list { list-style: none; margin: 0 0 24px; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
