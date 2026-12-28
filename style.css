@@ -42,7 +42,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .hero .brand { position: absolute; top: 8px; left: 16px; right: 16px; z-index: 2; margin-bottom: 0; }
 .brand a { color: #fff; text-decoration: none; font-weight: 700; font-size: 14px; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; text-shadow: 0 1px 4px rgba(0, 0, 0, .65); }
 .brand-mark { width: 28px; height: 32px; object-fit: contain; flex: none; filter: drop-shadow(0 0 4px rgba(126, 196, 255, .35)) drop-shadow(0 1px 2px rgba(0, 0, 0, .5)); }
-.brand-actions { display: inline-flex; align-items: center; gap: 8px; }
+.brand-actions { display: inline-flex; flex: none; align-items: center; gap: 8px; }
 .mode-badge { display: inline-flex; align-items: center; min-height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .45); color: #fff; font-size: 12px; font-weight: 700; letter-spacing: .04em; white-space: nowrap; background: rgba(10, 20, 44, .35); }
 .brand button { background: rgba(10, 20, 44, .62); backdrop-filter: blur(4px); border: 1px solid rgba(255, 255, 255, .55); border-radius: 999px; color: #fff; font-size: 13px; font-weight: 700; min-height: 36px; padding: 0 14px; white-space: nowrap; cursor: pointer; }
 .brand button:hover { background: rgba(255, 255, 255, .16); }
@@ -367,7 +367,21 @@ fieldset.play textarea { resize: vertical; min-height: 72px; }
   dialog.poster-dlg .poster-body { padding-left: 8px; padding-right: 8px; }
 }
 
-/* 編集者用：モード表示を押して編集モードと閲覧モードを切り替える */
-button.mode-switch { gap: 5px; min-height: 30px; cursor: pointer; font-family: inherit; }
-button.mode-switch:hover { background: rgba(255, 255, 255, .16); }
-.mode-switch-icon { font-size: 13px; line-height: 1; opacity: .9; }
+/* 編集者用：「閲覧｜編集」の切り替え。今のモードを塗りつぶし（閲覧は白、編集は金色）、✓を付ける */
+.mode-switch { display: inline-flex; padding: 2px; border: 1px solid rgba(255, 255, 255, .55); border-radius: 999px; background: rgba(10, 20, 44, .62); }
+.brand .mode-switch button { min-height: 34px; padding: 0 12px; border: 0; background: none; backdrop-filter: none; }
+.brand .mode-switch button:hover { background: rgba(255, 255, 255, .16); }
+.brand .mode-switch button[aria-pressed=true] { background: #fff; color: var(--navy-deep); cursor: default; }
+.brand .mode-switch #mode-edit[aria-pressed=true] { background: var(--gold); }
+.mode-switch button[aria-pressed=true]::before { content: "✓"; margin-right: 3px; }
+/* ログアウトは、モードの切り替えと見分けられるよう、枠のない文字にする */
+.brand .logout { padding: 0 4px; border: 0; background: none; backdrop-filter: none; font-weight: 500; text-shadow: 0 1px 4px rgba(0, 0, 0, .65); }
+.brand .logout:hover { background: none; text-decoration: underline; }
+/* 一覧のカバー画像の上では、明るい部分に重なっても読めるよう暗い下地を敷く */
+.hero .brand .logout, .hero .brand .logout:hover { padding: 0 10px; background: rgba(10, 20, 44, .78); }
+@media (max-width: 389px) {
+  .brand-actions { gap: 6px; }
+  .brand .mode-switch button { padding: 0 9px; }
+  .brand .logout { padding: 0; }
+  .hero .brand .logout, .hero .brand .logout:hover { padding: 0 6px; }
+}

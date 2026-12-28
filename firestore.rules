@@ -25,9 +25,9 @@ service cloud.firestore {
       return isOwner() || (isGoogle() && isMember());
     }
 
+    // カップ戦の一覧。編集者だけが見られる
     match /meta/index {
-      allow get: if true;
-      allow write: if isEditor();
+      allow get, write: if isEditor();
     }
     // 中身のない場所。アプリは、読めるかどうかで編集者・管理者かを判定する
     match /meta/admin {
@@ -36,6 +36,7 @@ service cloud.firestore {
     match /meta/owner {
       allow get: if isOwner();
     }
+    // カップ戦1つ分。URLを知っている人は、そのカップ戦だけを見られる（一覧は取れない）
     match /tournaments/{id} {
       allow get: if true;
       allow list, write: if isEditor();

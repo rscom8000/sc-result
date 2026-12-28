@@ -1,7 +1,7 @@
 // データの読み書き。設定があればFirebase、なければこの端末の中だけに保存する（お試しモード）
 //
 //   tournaments/{id}  大会1つ分のデータをまとめた1件（読み取り回数を減らすため）
-//   meta/index        大会一覧
+//   meta/index        大会一覧。編集者だけが読める
 //   meta/admin        編集できる人だけが読める場所。読めるかどうかで編集できるかを判定する
 //   meta/owner        管理者だけが読める場所。読めるかどうかで管理者かを判定する
 //   members/{email}   管理者が編集を許可したGoogleアカウント。管理者だけが読み書きできる
@@ -41,7 +41,11 @@ function demoStore() {
   return {
     mode: 'demo',
     onAuth: cb => cb({ user: null, admin: true, owner: false }),
-    onIndex(cb) { tellIndex = () => cb(index()); tellIndex(); },
+    onIndex(cb) {
+      tellIndex = () => cb(index());
+      tellIndex();
+      return () => { tellIndex = () => {}; };
+    },
     onTournament(id, cb) {
       tellDoc = () => cb(db[id] ? copy(db[id]) : null, {});
       tellDoc();
@@ -117,8 +121,9 @@ async function firebaseStore(config) {
     revoke: email => F.deleteDoc(F.doc(db, 'members', email)),
     login: () => A.signInWithPopup(auth, new A.GoogleAuthProvider()),
     logout: () => A.signOut(auth),
+    // 大会一覧（編集者だけが読める）。戻り値は、読むのをやめる関数
     onIndex(cb, fail) {
-      F.onSnapshot(indexRef, s => {
+      return F.onSnapshot(indexRef, s => {
         if (s.exists() || !s.metadata.fromCache) cb(s.data()?.items || {});
       }, fail);
     },
