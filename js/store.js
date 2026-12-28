@@ -1,7 +1,7 @@
 // データの読み書き。設定があればFirebase、なければこの端末の中だけに保存する（お試しモード）
 //
 //   tournaments/{id}  大会1つ分のデータをまとめた1件（読み取り回数を減らすため）
-//   meta/index        大会一覧。編集者だけが読める
+//   meta/index        大会一覧（items）と、削除した大会のチーム名（past。候補に出すため）。編集者だけが読める
 //   meta/admin        編集できる人だけが読める場所。読めるかどうかで編集できるかを判定する
 //   meta/owner        管理者だけが読める場所。読めるかどうかで管理者かを判定する
 //   logos/{id}        チームのロゴの画像1枚（data に文字列で入れる）。同じidの中身は変わらない
@@ -12,6 +12,7 @@
 
 import { firebaseConfig } from './firebase-config.js';
 import { TEST_TOURNAMENTS } from './testdata.js';
+import { keepTeams } from './suggest.js';
 
 export const DEL = Symbol('delete');
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/';
@@ -29,15 +30,15 @@ export const createStore = () => firebaseConfig ? firebaseStore(firebaseConfig) 
 // ---------- お試しモード ----------
 
 function demoStore() {
-  const KEY = 'sc-result-demo', LOGOS = 'sc-result-demo-logos';
-  let db, logos = {}, tellIndex = () => {}, tellDoc = () => {};
+  const KEY = 'sc-result-demo', LOGOS = 'sc-result-demo-logos', PAST = 'sc-result-demo-past';
+  let db, logos = {}, past = {}, tellIndex = () => {}, tellDoc = () => {};
   try { db = JSON.parse(localStorage.getItem(KEY)); } catch { /* 保存できない環境では毎回テスト用のカップ戦から始める */ }
-  try { logos = JSON.parse(localStorage.getItem(LOGOS)) || {}; } catch { /* 同上 */ }
+  try { logos = JSON.parse(localStorage.getItem(LOGOS)) || {}; past = JSON.parse(localStorage.getItem(PAST)) || {}; } catch { /* 同上 */ }
   const copy = x => JSON.parse(JSON.stringify(x));
   if (!db) db = copy(TEST_TOURNAMENTS);
   const index = () => Object.fromEntries(Object.entries(db).map(([id, t]) => [id, pick(t)]));
   const save = async () => {
-    try { localStorage.setItem(KEY, JSON.stringify(db)); localStorage.setItem(LOGOS, JSON.stringify(logos)); } catch { /* 同上 */ }
+    try { for (const [key, v] of [[KEY, db], [LOGOS, logos], [PAST, past]]) localStorage.setItem(key, JSON.stringify(v)); } catch { /* 同上 */ }
     tellIndex(); tellDoc();
   };
   return {
@@ -63,8 +64,13 @@ function demoStore() {
       }
       return save();
     },
-    remove(id) { delete db[id]; return save(); },
-    allCups: async () => copy(Object.values(db)),
+    remove(id) {
+      const kept = keepTeams(db[id]);
+      if (kept) past[id] = copy(kept);
+      delete db[id];
+      return save();
+    },
+    allCups: async () => copy([...Object.values(db), ...Object.values(past)]),
     logo: async id => logos[id] || '',
   };
 }
@@ -138,8 +144,11 @@ async function firebaseStore(config) {
         cb(s.exists() ? s.data() : null, { pending: s.metadata.hasPendingWrites, offline: s.metadata.fromCache });
       }, fail);
     },
-    // すべてのカップ戦のデータ（編集者だけが読める）。過去のチーム名を候補に出すために使う
-    allCups: () => F.getDocs(F.collection(db, 'tournaments')).then(s => s.docs.map(d => d.data())),
+    // すべてのカップ戦のデータと、削除したカップ戦のチーム名（編集者だけが読める）。過去のチーム名を候補に出すために使う
+    async allCups() {
+      const [cups, index] = await Promise.all([F.getDocs(F.collection(db, 'tournaments')), F.getDoc(indexRef)]);
+      return [...cups.docs.map(d => d.data()), ...Object.values(index.data()?.past || {})];
+    },
     // ロゴの画像。中身は変わらないので、一度読んだら端末に残っているものを使う。なければ ''
     logo(id) {
       const r = F.doc(db, 'logos', id);
@@ -160,10 +169,12 @@ async function firebaseStore(config) {
       if (info) b.set(indexRef, { items: { [id]: pick(info) } }, { merge: true });
       return b.commit();
     },
-    remove(id) {
+    // カップ戦を削除する。チーム名は、候補に出せるように残す
+    async remove(id) {
+      const kept = keepTeams((await F.getDoc(ref(id))).data());
       const b = F.writeBatch(db);
       b.delete(ref(id));
-      b.set(indexRef, { items: { [id]: F.deleteField() } }, { merge: true });
+      b.set(indexRef, { items: { [id]: F.deleteField() }, ...(kept ? { past: { [id]: kept } } : {}) }, { merge: true });
       return b.commit();
     },
   };

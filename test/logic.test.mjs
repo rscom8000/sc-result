@@ -162,3 +162,11 @@ test('canEditInModeは編集モードで編集者のときだけ許可する（Q
   assert.equal(L.canEditInMode(true, true), false);
   assert.equal(L.canEditInMode(true, false), false);
 });
+
+test('大会全体のチーム数を、リーグへなるべく同じ数に分ける', () => {
+  assert.deepEqual(L.splitTeams(10, [2, 2], 12), [5, 5]);
+  assert.deepEqual(L.splitTeams(14, [2, 2, 2, 2], 12), [4, 4, 3, 3]);
+  assert.deepEqual(L.splitTeams(9, [6, 2], 12), [6, 3]); // 登録済みの6チームより少なくしない
+  assert.deepEqual(L.splitTeams(24, [2, 2], 12), [12, 12]);
+  for (const bad of [0, 3, 25, 4.5, NaN]) assert.equal(L.splitTeams(bad, [2, 2], 12), null);
+});

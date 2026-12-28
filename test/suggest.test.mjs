@@ -1,7 +1,7 @@
 // 実行: node --test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nameKey, pastNames, matchNames, lineAt } from '../js/suggest.js';
+import { nameKey, pastNames, matchNames, lineAt, isTempName, shownName, briefName, keepTeams, nameLines } from '../js/suggest.js';
 
 const cup = (start, ...names) => ({ start, teams: Object.fromEntries(names.map((name, i) => [`t${i}`, { name }])) });
 
@@ -35,4 +35,24 @@ test('チーム名の候補：カーソルがある行だけを取り出す', ()
   const text = 'VEGA\nNE\n\nFC', line = at => { const { from, to } = lineAt(text, at); return text.slice(from, to); };
   assert.deepEqual([0, 4, 5, 7, 8, 9, 11].map(line), ['VEGA', 'VEGA', 'NE', 'NE', '', 'FC', 'FC']);
   assert.deepEqual(lineAt('', 0), { from: 0, to: 0 });
+});
+
+test('仮の名前：表では空白、選択欄では枠の番号だけにする', () => {
+  assert.deepEqual(['チームA1', 'チームB12', 'チームA', 'チームA1 FC', '', undefined].map(isTempName), [true, true, false, false, false, false]);
+  assert.deepEqual(['チームA1', 'VEGA.jr', '未定'].map(shownName), ['', 'VEGA.jr', '未定']);
+  assert.deepEqual(['チームA1', 'A1 チームA1', 'A1 VEGA.jr', 'Aリーグ 1位', undefined].map(briefName), ['A1', 'A1', 'A1 VEGA.jr', 'Aリーグ 1位', '']);
+});
+
+test('チーム名の候補：削除するカップ戦から、名前とロゴだけを残す', () => {
+  const kept = keepTeams({ start: '2026-12-27', name: '杯', matches: { m: {} }, teams: { a: { name: 'VEGA.jr', g: 'g', logo: 'l1' }, b: { name: 'チームA2', g: 'g' }, c: { name: 'NEOS', color: '#fff' }, d: null } });
+  assert.deepEqual(kept, { start: '2026-12-27', teams: { a: { name: 'VEGA.jr', logo: 'l1' }, c: { name: 'NEOS' } } });
+  assert.deepEqual(pastNames([kept]), ['NEOS', 'VEGA.jr']);
+  assert.deepEqual([undefined, {}, { teams: { a: { name: 'チームA1' } } }].map(keepTeams), [null, null, null]);
+});
+
+test('まとめて入力：足りない行は空白のままにし、多すぎるときだけ受け付けない', () => {
+  assert.deepEqual(nameLines('', 2), ['', '']);
+  assert.deepEqual(nameLines(' VEGA \n\nNEOS\n\n\n', 4), ['VEGA', '', 'NEOS', '']);
+  assert.deepEqual(nameLines('VEGA\n\n\nNEOS', 3), ['VEGA', 'NEOS', '']);
+  assert.equal(nameLines('A\nB\nC', 2), null);
 });

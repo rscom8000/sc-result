@@ -9,8 +9,25 @@ const MAX = 5; // 一度に出す候補の数
 export const nameKey = text => String(text ?? '').normalize('NFKC').toLowerCase()
   .replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 0x60)).replace(/[\s.・\-‐_]/g, '');
 
-// 予選を作ったときに自動で付ける仮の名前（チームA1 など）か
+// 予選を作ったときに自動で付ける仮の名前（チームA1 など）か。チームが決まっていない枠の目印で、画面には出さない
 export const isTempName = name => /^チーム[A-Z]\d+$/.test(name || '');
+// 表に出す名前。決まっていない枠は空白
+export const shownName = name => isTempName(name) ? '' : name;
+// 選択欄や確認の文に出す名前。決まっていない枠は「A1」のような枠の番号だけ（「A1 チームA1」も「A1」にする）
+export const briefName = name => String(name ?? '').replace(/^(?:[A-Z]\d+ )?チーム([A-Z]\d+)$/, '$1');
+
+// 削除するカップ戦から、候補に残す分（チーム名とロゴのid）だけを取り出す。なければ null
+export function keepTeams(cup) {
+  const teams = Object.entries(cup?.teams || {}).filter(([, t]) => typeof t?.name === 'string' && t.name.trim() && !isTempName(t.name));
+  return teams.length ? { start: String(cup.start || ''), teams: Object.fromEntries(teams.map(([id, t]) => [id, { name: t.name, ...(t.logo ? { logo: t.logo } : {}) }])) } : null;
+}
+
+// 1行に1チームの欄を、n チーム分の名前にする。足りない行は ''。多すぎれば null
+export function nameLines(text, n) {
+  let lines = text.trimEnd().split('\n').map(s => s.trim().slice(0, 40));
+  if (lines.length > n) lines = lines.filter(Boolean); // 途中の空いた行で多くなっただけなら、詰める
+  return lines.length > n ? null : [...lines, ...Array(n - lines.length).fill('')];
+}
 
 // カップ戦のデータの並びから、チーム名を新しいカップ戦の順（同じカップ戦の中は名前順）に取り出す
 // 書き方だけが違う名前は、新しいほうを1つだけ残す。自動で付けた仮の名前（チームA1 など）は除く

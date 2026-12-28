@@ -497,6 +497,20 @@ export function groupLetters(T) {
   });
 }
 
+// 大会全体のチーム数（total）を、リーグへなるべく同じ数に分ける。前のリーグから順に1つずつ多くする
+// mins はリーグごとの最低の数（登録済みのチームなど）、max は1リーグの上限。分けられなければ null
+export function splitTeams(total, mins, max) {
+  const sizes = [...mins];
+  let rest = total - mins.reduce((a, b) => a + b, 0);
+  if (!Number.isInteger(total) || rest < 0) return null;
+  for (; rest > 0; rest--) {
+    const i = sizes.indexOf(Math.min(...sizes));
+    if (sizes[i] >= max) return null;
+    sizes[i]++;
+  }
+  return sizes;
+}
+
 // 順位決定戦の組み合わせを作る。戻り値は { matches } または { error }
 // start は最終順位の始まり（下位トーナメントなら 9）
 export function buildPlacement(T, bid, preset, start = 1) {
@@ -710,8 +724,8 @@ export function parseRules(text) {
   return { value: s };
 }
 
-// 新しく作るカップ戦（予選リーグ）とトーナメントの試合形式の初期値。15分ハーフ（休憩3分）
-export const DEFAULT_PLAY_FORMAT = Object.freeze({ kind: 'half', min: 15, brk: 3 });
+// 新しく作るカップ戦（予選リーグ）とトーナメントの試合形式の初期値。15分ハーフ（休憩5分）
+export const DEFAULT_PLAY_FORMAT = Object.freeze({ kind: 'half', min: 15, brk: 5 });
 
 // ---------- 読み込んだデータの確認 ----------
 //

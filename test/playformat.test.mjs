@@ -44,8 +44,8 @@ test('試合形式とルール備考は順位の計算に影響しない', () =>
   assert.deepEqual(after, before);
 });
 
-test('試合形式：新しく作るときの初期値は15分ハーフ（休憩3分）', () => {
-  assert.deepEqual({ ...L.DEFAULT_PLAY_FORMAT }, { kind: 'half', min: 15, brk: 3 });
-  assert.equal(L.playFormatLabel(L.DEFAULT_PLAY_FORMAT), '15分ハーフ（休憩3分）');
+test('試合形式：新しく作るときの初期値は15分ハーフ（休憩5分）', () => {
+  assert.deepEqual({ ...L.DEFAULT_PLAY_FORMAT }, { kind: 'half', min: 15, brk: 5 });
+  assert.equal(L.playFormatLabel(L.DEFAULT_PLAY_FORMAT), '15分ハーフ（休憩5分）');
   assert.deepEqual(L.parsePlayFormat(L.DEFAULT_PLAY_FORMAT.kind, String(L.DEFAULT_PLAY_FORMAT.min), String(L.DEFAULT_PLAY_FORMAT.brk)).value, { ...L.DEFAULT_PLAY_FORMAT });
 });
