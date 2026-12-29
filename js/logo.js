@@ -4,7 +4,7 @@
 //   idは画像の中身から作るので、同じidの画像が後から変わることはない
 //   リフレのチームは、登録していなければサイトの logo.png を使う
 
-import { nameKey } from './suggest.js';
+import { nameKey, isTempName } from './suggest.js';
 import { DEL } from './store.js';
 
 export const isLogoId = v => typeof v === 'string' && /^l[0-9a-f]{16}$/.test(v);
@@ -26,9 +26,19 @@ export function withLogos(T, raw) {
   return T;
 }
 
-// 過去のカップ戦から、ロゴのあるチームを新しい順に取り出す。戻り値は [{ name, logo }]
-export const pastLogos = cups => [...cups].sort((a, b) => String(b?.start || '').localeCompare(String(a?.start || '')))
-  .flatMap(c => Object.values(c?.teams || {})).filter(t => isLogoId(t?.logo)).map(({ name, logo }) => ({ name, logo }));
+// 過去のカップ戦から、チームを新しい順に取り出す。戻り値は [{ name, logo }]（ロゴがなければ logo は ''）。仮の名前は除く
+export const pastTeams = cups => [...cups].sort((a, b) => String(b?.start || '').localeCompare(String(a?.start || '')))
+  .flatMap(c => Object.values(c?.teams || {})).filter(t => typeof t?.name === 'string' && nameKey(t.name) && !isTempName(t.name))
+  .map(({ name, logo }) => ({ name: name.trim(), logo: isLogoId(logo) ? logo : '' }));
+// 書き方だけが違う名前を1つにまとめる。先にあるほうを残し、ロゴがなければ、後のもののロゴを使う
+export function mergeTeams(teams) {
+  const out = new Map();
+  for (const t of teams) {
+    const key = nameKey(t.name), had = out.get(key);
+    if (!had) out.set(key, { name: t.name, logo: t.logo || '' }); else had.logo ||= t.logo || '';
+  }
+  return [...out.values()];
+}
 
 // 名前からロゴを探す。同じ名前がなければ、同じクラブのロゴを使う。なければ ''
 export function findLogo(known, name) {

@@ -18,8 +18,7 @@
   .btn.main, .dates button[aria-pressed=true], .poster-sizes button[aria-pressed=true], .item[aria-pressed=true] { background: var(--act); border-color: #4a9bdc; }
   .btn.main:hover { background: #217cc8; border-color: #8dd3fc; }
   /* 「チーム」の準備の順番で、次にやること。「日程・結果」の「次にやること」と同じ金色 */
-  .steps .btn.main, .btn.main.go { border-color: var(--gold-deep); background: linear-gradient(180deg, #fff7b0, #d9c75f 55%, #c4ac49); color: var(--navy-deep); }
-  .btn.main.go { flex: 1; }
+  .steps .btn.main { border-color: var(--gold-deep); background: linear-gradient(180deg, #fff7b0, #d9c75f 55%, #c4ac49); color: var(--navy-deep); }
   .poster-sizes button[aria-pressed=true] small { color: #fff; }
   .brand .mode-switch #mode-view[aria-pressed=true] { background: #8dd3fc; }
   .notice { background: #3a3417; color: #fbf3c4; border-bottom-color: var(--gold-deep); }

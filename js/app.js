@@ -1,12 +1,12 @@
 import * as L from './logic.js';
 import { parseRoute, routeHash } from './logic.js';
 import { createStore, DEL, memberKey } from './store.js';
-import { DEFAULT_GAP, MAX_LEAGUES, MAX_TEAMS, playMinutes, roundUp, courtNames, timeOf, groupsReady, hasEmptySlot, nextAct, planGroups, planLeague, planFinals, moveFinals, addLeague, moveTeam, moveMatch } from './plan.js';
+import { DEFAULT_GAP, MAX_LEAGUES, MAX_TEAMS, playMinutes, roundUp, courtNames, timeOf, groupsReady, hasEmptySlot, nextAct, groupNames, planLeague, planFinals, moveFinals, addLeague, moveTeam, moveMatch } from './plan.js';
 import { BOTH, referees, refereeTeams, teamSlots, pinReferees } from './referee.js';
 import { sameTeams, planTeamDeletion } from './remove.js';
-import { nameKey, isTempName, shownName, briefName } from './suggest.js';
-import { boardOf, arrangeTeams, wireDrag } from './board.js';
-import { ownLogo, clubKey, withLogos, pastLogos, findLogo, addKnownLogos, isLogoData, readLogo, logoUrl } from './logo.js';
+import { nameKey, isTempName, shownName, briefName, changedNames, wireSuggest } from './suggest.js';
+import { boardOf, planBoard, wireDrag } from './board.js';
+import { ownLogo, clubKey, withLogos, pastTeams, mergeTeams, findLogo, addKnownLogos, isLogoData, readLogo, logoUrl } from './logo.js';
 import { TEST_TOURNAMENTS, planSampleReplacement } from './testdata.js';
 import { PUBLIC_BASE_URL, POSTER_SIZES, getPosterSize, posterFilename, posterPdfFilename, printPageCss, loadImage, renderPosterCanvas, isAppleTouchDevice, buildPosterPdf } from './poster.js';
 
@@ -57,8 +57,11 @@ function commit(promise, ok, denied = '保存できませんでした。この�
   });
 }
 // images は、一緒に登録するロゴの画像 { id: data }。新しいチームや変えた名前には、過去に登録したロゴを自動で付ける
-const save = (patch, ok = '保存しました', images) => commit(store.update(S.tid, addKnownLogos(patch, S.T.teams, knownLogos()), undefined, images), ok,
-  images && Object.keys(images).length ? 'ロゴを保存できませんでした。Firebaseのルールを新しいものに変えてから、もう一度お試しください' : undefined);
+const save = (patch, ok = '保存しました', images) => {
+  const p = addKnownLogos(patch, S.T.teams, knownLogos());
+  pastList = mergeTeams([...Object.values(changedNames(S.T, p)), ...pastList]); // いま登録した名前とロゴも、すぐに候補に出す
+  return commit(store.update(S.tid, p, undefined, images), ok, images && Object.keys(images).length ? 'ロゴを保存できませんでした。Firebaseのルールを新しいものに変えてから、もう一度お試しください' : undefined);
+};
 // 計算のファイルが返す変更（null は「消す」）を、保存用の形にする
 const withDel = patch => Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v === null ? DEL : v]));
 
@@ -70,7 +73,7 @@ function openDialog(title, body, submitLabel, onSubmit, extra = '') {
   const f = d.firstElementChild;
   f.onsubmit = e => {
     e.preventDefault();
-    const err = onSubmit(Object.fromEntries(new FormData(f)), f);
+    const err = onSubmit(readForm(f), f);
     if (typeof err === 'string') f.querySelector('.err').textContent = inText(err); else d.close();
   };
   f.querySelector('[data-close]').onclick = () => d.close();
@@ -86,7 +89,12 @@ function ask(text, label, style = 'fill-danger') {
   return new Promise(r => { d.onclose = () => r(d.returnValue === 'yes'); });
 }
 
-const field = (label, name, value = '', attrs = '') => `<label>${label}<input id="f-${name}" name="${name}" value="${esc(value)}" ${attrs}></label>`;
+// 文字や数字の入力欄に付ける印。iPhone の Safari は autocomplete="off" を見ずに、欄の名前や「チーム名」などの文字から、連絡先の候補を出す
+// 名前が search の欄には出さないので、どの欄も search にして、本当の名前は data-key に入れる（id は f-本当の名前）
+const quiet = key => `name="search" data-key="${key}" autocomplete="off"`;
+// 入力画面の値を { 欄の名前: 値 } で読む
+const readForm = f => ({ ...Object.fromEntries([...new FormData(f)].filter(([k]) => k !== 'search')), ...Object.fromEntries([...f.querySelectorAll('[data-key]')].map(x => [x.dataset.key, x.value])) });
+const field = (label, name, value = '', attrs = '') => `<label>${label}<input id="f-${name}" ${/type="(date|time|color)"/.test(attrs) ? `name="${name}"` : quiet(name)} value="${esc(value)}" ${attrs}></label>`;
 const teamName = id => shownName(S.T.teams?.[id]?.name ?? '未定');
 const label = m => m.k === 'g' ? S.T.groups?.[m.g]?.name || 'リーグ戦' : S.T.brackets?.[m.b]?.name || 'トーナメント';
 const courtName = c => `${c}コート`;
@@ -94,10 +102,10 @@ const courtName = c => `${c}コート`;
 // ---------- チームの印（ロゴか、チームの色） ----------
 
 const images = {}; // ロゴのid → 画像のURL。読めなかったものと読み込み中のものは ''
-let past = null, loggedLogos = []; // 過去のカップ戦の読み込み（Promise）と、そのロゴ [{ name, logo }]
+let past = null, pastList = []; // 過去のカップ戦の読み込み（Promise）と、そのチーム [{ name, logo }]。新しい順で、同じ名前は1つだけ
 // 過去のロゴを読む。最初にチーム名の入力欄を選んだときに読み、別のカップ戦へ移ったら読み直す
-const loadLogos = () => past ??= store.allCups().then(cups => { loggedLogos = pastLogos(cups); }).catch(e => { past = null; throw e; });
-const knownLogos = () => [...L.list(S.T?.teams).filter(t => t.logo), ...loggedLogos];
+const loadLogos = () => past ??= store.allCups().then(cups => { pastList = mergeTeams([...pastList, ...pastTeams(cups), ...pastTeams(Object.values(TEST_TOURNAMENTS))]); }).catch(e => { past = null; throw e; });
+const knownLogos = () => [...L.list(S.T?.teams).filter(t => t.logo), ...pastList.filter(t => t.logo)];
 // 使うロゴのURL。t は { name, logo }。なければ ''
 const logoSrc = t => images[t.logo] || ownLogo(t.name);
 const badge = t => {
@@ -154,16 +162,14 @@ const views = {
     const missing = league.length ? L.list(T.groups).reduce((n, g) => n + L.missingPairs(T, g.id).length, 0) : 0;
     // 次にやることのボタンだけを目立たせる（js/tools.js が、メニューの横に出す）
     const next = edit ? nextAct(T) : '', step = (act, text) => `<button class="btn${act === next ? ' main' : ''}" data-act="${act}">${text}</button>`;
-    const steps = `${next === 'add-team' ? step(next, 'チームを追加') : next === 'group' ? step(next, 'グループを作る') : ''}${!league.length ? step('league', '予選を作る') : league.some(L.played) ? '' : step('league', '予選を組み直す')}${hasEmptySlot(T) ? step('board', '組み合わせを決める') : ''}${cups ? step('finals', '決勝の開始時刻') : step('bracket', '決勝トーナメントを作る')}`;
+    const steps = `${step('board', 'チームと組み合わせ')}${!league.length ? step('league', '予選を作る') : league.some(L.played) ? '' : step('league', '予選を組み直す')}${cups ? step('finals', '決勝の開始時刻') : step('bracket', '決勝トーナメントを作る')}`;
     const span = (k, name) => { const t = timeOf(T, k); return t ? `<p><span>${name}</span>${t.date !== t.lastDate || dates.length > 1 ? `${esc(day(t.date))} ` : ''}${esc(t.from)}〜${t.date !== t.lastDate ? `${esc(day(t.lastDate))} ` : ''}${esc(t.end)}ごろ（${t.n}試合）</p>` : ''; };
     const spans = edit ? span('g', '予選') + span('b', '決勝') : '';
     const bar = edit && dates.length ? `<div class="bar">${steps}<button class="btn" data-act="schedule">コートと時間の設定</button>${missing ? `${step('robin', `足りない対戦を追加（${missing}試合）`)}` : ''}${ready && waiting.length ? `${step('fill', `未定の${waiting.length}試合を表に入れる`)}` : ''}</div>` : '';
     const note = playNote(T.leaguePlay, T.leagueRules);
     if (edit && !dates.length) return '<p class="empty">先に開催日を決めてください。<br><button class="btn main" data-act="cup-info">カップ戦の設定</button></p>';
     if (!edit && !all.length) return note + '<p class="empty">まだ試合がありません。</p>';
-    const guide = edit && !ready && !all.length ? `<ol class="guide"><li><b>チームを追加</b>チーム名とロゴを、一緒に登録します。</li>
-      <li><b>グループを作る</b>グループの数と、グループごとのチーム数を決めます。</li>
-      <li><b>組み合わせを決める</b>チームを、グループの枠（A1・A2…）に置きます。</li>
+    const guide = edit && !ready && !all.length ? `<ol class="guide"><li><b>チームと組み合わせ</b>チームの追加、グループの数、組み合わせを、1つの画面で決めます。</li>
       <li><b>予選を作る</b>コート数、開始時刻、試合時間を入れると、対戦と時刻が決まり、終わる時刻も出ます。</li>
       <li><b>決勝トーナメントを作る</b>予選の終わる時刻を見て、何時から始めるかを決めます。</li>
       <li><b>得点を入れる</b>表の試合を押して入力します。</li></ol>` : '';
@@ -205,7 +211,7 @@ const views = {
 
   league(T, R) {
     const groups = L.list(T.groups);
-    if (!groups.length) return `<p class="empty">まだグループがありません。${canEdit() ? '<br><button class="btn main" data-act="group">グループを作る</button>' : ''}</p>`;
+    if (!groups.length) return `<p class="empty">まだグループがありません。${canEdit() ? '<br><button class="btn main" data-act="board">チームと組み合わせ</button>' : ''}</p>`;
     const mark = { w: ['○', '勝ち'], d: ['△', '引き分け'], l: ['×', '負け'] };
     return playNote(T.leaguePlay, T.leagueRules) + groups.map((g, gi) => {
       const s = R.table(g.id);
@@ -257,10 +263,10 @@ const views = {
     // これから枠に置くチームは、空きの枠より上に出す
     const first = admin && hasEmptySlot(T), others = rest.length ? block(!groups.length ? '登録したチーム' : first ? 'まだ枠に置いていないチーム' : 'グループなし', rest) : '';
     // 準備は、この順番に進める。次にやることのボタンを目立たせる
-    const next = admin ? nextAct(T) : '', steps = [['cup-info', 'カップ戦の設定'], ['add-team', 'チームを追加'], ['group', 'グループを作る'], ['board', '組み合わせを<wbr>決める']];
-    return (admin ? `<ol class="bar steps">${steps.map(([act, name], i) => `<li><button class="btn${act === next ? ' main' : ''}" data-act="${act}"><b>${i + 1}</b><span>${name}</span></button></li>`).join('')}</ol>${next === 'league' ? '<div class="bar"><button class="btn main go" data-act="league">次は、予選を作る</button></div>' : ''}` : '')
+    const next = admin ? nextAct(T) : '', steps = [['cup-info', 'カップ戦の設定'], ['board', 'チームと<wbr>組み合わせ'], ...(L.list(T.matches).some(m => m.k === 'g') ? [] : [['league', '予選を作る']])];
+    return (admin ? `<ol class="bar steps">${steps.map(([act, name], i) => `<li><button class="btn${act === next ? ' main' : ''}" data-act="${act}"><b>${i + 1}</b><span>${name}</span></button></li>`).join('')}</ol>` : '')
       + (first ? others : '') + groups.map(g => block(g.name, teams.filter(t => t.g === g.id), g.id)).join('') + (first ? '' : others)
-      + (teams.length || groups.length ? '' : `<p class="empty">まだチームがありません。${admin ? '<br>「チームを追加」で、チーム名とロゴを登録してください。' : ''}</p>`);
+      + (teams.length || groups.length ? '' : `<p class="empty">まだチームがありません。${admin ? '<br>「チームと組み合わせ」で、チーム名とロゴを登録してください。' : ''}</p>`);
   },
 };
 
@@ -357,10 +363,10 @@ function playFields(prefix, play, rules, legend) {
     <label>試合形式<select name="${prefix}-kind" data-play-kind>
       ${opt('', '未設定', kind)}${opt('one', '1本', kind)}${opt('half', '前後半', kind)}</select></label>
     <div class="two" data-play-min${kind ? '' : ' hidden'}><label><span data-play-minlabel>${kind === 'half' ? 'ハーフの時間' : '試合時間'}</span><select name="${prefix}-min" data-play-minsel>${mins}</select></label>
-      <label data-play-mincustom${minSel === 'custom' ? '' : ' hidden'}>分数を入力<input name="${prefix}-minc" type="number" inputmode="numeric" min="1" max="120" value="${minSel === 'custom' ? esc(play.min) : ''}"></label></div>
+      <label data-play-mincustom${minSel === 'custom' ? '' : ' hidden'}>分数を入力<input ${quiet(`${prefix}-minc`)} type="number" inputmode="numeric" min="1" max="120" value="${minSel === 'custom' ? esc(play.min) : ''}"></label></div>
     <div class="two" data-play-brk${kind === 'half' ? '' : ' hidden'}><label>休憩<select name="${prefix}-brk" data-play-brksel>${brks}</select></label>
-      <label data-play-brkcustom${brkSel === 'custom' ? '' : ' hidden'}>分数を入力<input name="${prefix}-brkc" type="number" inputmode="numeric" min="0" max="60" value="${brkSel === 'custom' ? esc(play.brk) : ''}"></label></div>
-    <label>ルール備考（任意）<textarea name="${prefix}-rules" rows="3" maxlength="${L.RULES_MAX}" placeholder="例 引き分けPK（3名）">${esc(rules || '')}</textarea></label>
+      <label data-play-brkcustom${brkSel === 'custom' ? '' : ' hidden'}>分数を入力<input ${quiet(`${prefix}-brkc`)} type="number" inputmode="numeric" min="0" max="60" value="${brkSel === 'custom' ? esc(play.brk) : ''}"></label></div>
+    <label>ルール備考（任意）<textarea ${quiet(`${prefix}-rules`)} rows="3" maxlength="${L.RULES_MAX}" placeholder="例 引き分けPK（3名）">${esc(rules || '')}</textarea></label>
   </fieldset>`;
 }
 
@@ -433,11 +439,11 @@ function refOptions(cur, m) {
 
 // 選択欄。最後の「新しく入力する」を選ぶと、すぐ下に入力欄が出る
 const pickOrType = (text, name, options, more, attrs = '', value = '') => `<label>${text}<select id="f-${name}" name="${name}" data-new="f-${name}-new">${options}${more}</select>
-  <input id="f-${name}-new" name="${name}-new" class="new-text" value="${esc(value)}" ${attrs} hidden></label>`;
-const teamField = (text, name, options) => pickOrType(text, name, options, opt(NEW, '＋ 新しいチーム名を入力…'), 'maxlength="40" placeholder="チーム名" aria-label="新しいチーム名" autocomplete="off" data-name') + logoRow(name, 'small');
+  <input id="f-${name}-new" ${quiet(`${name}-new`)} class="new-text" value="${esc(value)}" ${attrs} hidden></label>`;
+const teamField = (text, name, options) => pickOrType(text, name, options, opt(NEW, '＋ 新しいチーム名を入力…'), 'maxlength="40" placeholder="チーム名" aria-label="新しいチーム名" data-name data-suggest') + logoRow(name, 'small');
 // 対戦の欄で選んでいる（入力している）チームの、ロゴの登録欄。names は欄の名前の並び
 const sideLogos = (f, names, R) => wireLogos(f, names.map(name => ({ key: name, team() {
-  if (f[name].value === NEW) return newTeam(`new-${name}`, f[`${name}-new`].value);
+  if (f[name].value === NEW) return newTeam(`new-${name}`, f[`f-${name}-new`].value);
   const { id } = R.side(f[name].value), t = S.T.teams[id];
   return t && !isTempName(t.name) ? { ...t, id } : null;
 } })));
@@ -493,7 +499,7 @@ function wireSides(f, names) {
   sync();
 }
 // 対戦の欄で、いま選んでいる（入力している）名前。「Aリーグ 3位」などの枠は、チームが決まっていればチーム名にする
-const pickedName = (f, name, R) => f[name].value === NEW ? f[`${name}-new`].value.trim() : R.side(f[name].value).label;
+const pickedName = (f, name, R) => f[name].value === NEW ? f[`f-${name}-new`].value.trim() : R.side(f[name].value).label;
 // トーナメントのすべての試合の審判をまとめて選ぶ欄。first と last は、ほかの選択肢の前と後ろに足す [値, 表示]
 const refereeAllField = (text, first, last = []) => `<label>${text}<select id="f-refs" name="refs">${[first, [BOTH, BOTH_TEXT], ['M:h', '上のチーム'], ['M:a', '下のチーム'], ...last].map(([v, name]) => opt(v, name, first[0])).join('')}</select></label>`;
 const takeReferee = d => d.ref === NEW ? (d['ref-new'] || '').trim() : d.ref || '';
@@ -515,7 +521,7 @@ function matchDialog(id) {
   if (!T.matches[id]) return;
   const m = { id, ...T.matches[id] }, R = L.resolver(T), cup = m.k === 'b', b = T.brackets[m.b], place = cup && L.isPlace(b);
   const h = R.side(m.h), a = R.side(m.a);
-  const step = (name, team, v, who = briefName(team)) => `<div class="row"><span>${esc(who)}</span><div class="step"><button type="button" data-step="-1" data-for="${name}" aria-label="${esc(who)}を1減らす">−</button><input id="f-${name}" name="${name}" type="number" inputmode="numeric" min="0" max="99" value="${esc(v)}" aria-label="${esc(who)}の${name[1] === 'p' ? 'PK' : '得点'}"><button type="button" data-step="1" data-for="${name}" aria-label="${esc(who)}を1増やす">＋</button></div></div>`;
+  const step = (name, team, v, who = briefName(team)) => `<div class="row"><span>${esc(who)}</span><div class="step"><button type="button" data-step="-1" data-for="${name}" aria-label="${esc(who)}を1減らす">−</button><input id="f-${name}" ${quiet(name)} type="number" inputmode="numeric" min="0" max="99" value="${esc(v)}" aria-label="${esc(who)}の${name[1] === 'p' ? 'PK' : '得点'}"><button type="button" data-step="1" data-for="${name}" aria-label="${esc(who)}を1増やす">＋</button></div></div>`;
   const members = L.list(T.teams).filter(t => t.g === m.g || [m.h, m.a].includes(`T:${t.id}`));
   const options = cur => cup ? refOptions(cur, m) : members.map(t => opt(`T:${t.id}`, briefName(t.name), cur)).join('');
   const courts = [...new Set([...L.courtsOf(T), m.court].filter(Boolean))];
@@ -557,12 +563,12 @@ function matchDialog(id) {
   wireNew(f);
   const logos = sideLogos(f, ['h', 'a'], R);
   wireSides(f, () => ['h', 'a'].map(name => pickedName(f, name, R)));
-  const pk = () => { const x = f.querySelector('#pk'); if (x) x.hidden = !(f.hs.value !== '' && f.hs.value === f.as.value); };
+  const pk = () => { const x = f.querySelector('#pk'); if (x) x.hidden = !(f['f-hs'].value !== '' && f['f-hs'].value === f['f-as'].value); };
   f.addEventListener('input', pk); pk();
   f.addEventListener('click', async e => {
     const btn = e.target.closest('button');
     if (btn?.dataset.step) {
-      const i = f[btn.dataset.for], other = f[{ hs: 'as', as: 'hs', hp: 'ap', ap: 'hp' }[btn.dataset.for]];
+      const i = f[`f-${btn.dataset.for}`], other = f[`f-${{ hs: 'as', as: 'hs', hp: 'ap', ap: 'hp' }[btn.dataset.for]}`];
       i.value = Math.min(99, Math.max(0, (i.value === '' ? 0 : +i.value) + +btn.dataset.step));
       if (other.value === '') other.value = 0; // 片方だけ押せば、もう片方は0点になる
       pk();
@@ -711,7 +717,7 @@ function scheduleDialog() {
     plan[d] = dates.length === 1 ? [g, b] : i < dates.length - 1 ? [{ ...g, to: '15:00' }] : [{ ...b, from: '09:00' }];
   });
   const block = b => `<div class="blk" data-times="${esc(b.times.join())}"><label>内容<select data-b="k">${KINDS.map(([v, n]) => opt(v, n, b.k)).join('')}</select></label>
-    <label>試合の間隔（分）<input data-b="step" type="number" inputmode="numeric" min="1" max="240" value="${b.step}"></label>
+    <label>試合の間隔（分）<input data-b="step" name="search" autocomplete="off" type="number" inputmode="numeric" min="1" max="240" value="${b.step}"></label>
     <label>最初の開始<input data-b="from" type="time" value="${b.from}"></label><label>最後の開始<input data-b="to" type="time" value="${b.to}"></label>
     <p class="sub" data-sum></p><button type="button" class="link" data-rm>この区切りを消す</button></div>`;
   const f = openDialog('コートと時間の設定', `
@@ -733,7 +739,7 @@ function scheduleDialog() {
     const n = +f.querySelector('#f-n').value;
     f.querySelectorAll('#courts input').forEach((x, i) => { names[i] = x.value; });
     names.splice(0, names.length, ...courtNames(names, n));
-    f.querySelector('#courts').innerHTML = names.map((c, i) => `<label>${i + 1}面目の名前<input value="${esc(c)}" maxlength="10"></label>`).join('');
+    f.querySelector('#courts').innerHTML = names.map((c, i) => `<label>${i + 1}面目の名前<input name="search" autocomplete="off" value="${esc(c)}" maxlength="10"></label>`).join('');
   };
   const sums = () => {
     for (const x of f.querySelectorAll('.blk')) {
@@ -769,77 +775,20 @@ function gapOf(date, k, play) {
   return playMinutes(play) && gap >= 0 ? gap : DEFAULT_GAP;
 }
 
-// グループを作る：グループの数とチーム数を決めて、チームを置く枠（A1・A2…）を作る。作った後は、枠の数を変えられる
-function groupsDialog() {
-  const T = S.T, gs = L.groupLetters(T), sum = a => a.reduce((x, y) => x + y, 0), real = L.list(T.teams).filter(t => !isTempName(t.name));
-  const count = gs.length || Math.min(MAX_LEAGUES, Math.max(1, Math.round((real.length || 8) / 4))); // はじめは、1グループ4チームを目安にする
-  const total = gs.length ? sum(gs.map(g => g.n)) : 0;
-  // 最初の位置を入力欄の外にして、スマホで開いたときにキーボードが出ないようにする
-  const f = openDialog('グループを作る', `
-    <div class="two" tabindex="-1" autofocus style="outline:0"><label>グループ数<select id="f-leagues" name="leagues">${Array.from({ length: MAX_LEAGUES }, (_, i) => opt(i + 1, `${i + 1}グループ`, count)).join('')}</select></label>
-      ${field('全体のチーム数', 'total', Math.max(total || real.length || 8, count * 2), 'type="number" inputmode="numeric" min="2"')}</div>
-    <p class="sub">グループごとのチーム数</p>
-    <div class="courts" id="sizes"></div>
-    <div class="play-note" id="plan" aria-live="polite"></div>
-    <p class="sub">グループごとに、チームを置く枠を作ります。チームは、この後の「組み合わせを決める」で枠に置きます。</p>`, '保存', d => {
-    const r = plan(d);
-    if (r.error) return r.error;
-    const p = withDel(r.patch), go = () => save(p, real.some(t => !T.groups?.[t.g]) ? 'グループを保存しました。次は「組み合わせを決める」です' : 'グループを保存しました');
-    if (!r.games) return go();
-    ask(`枠が${r.cut}つ減り、その枠の対戦${r.games}試合も消えます。元には戻せません。`, '減らす').then(ok => ok && go());
-  });
-  const plan = d => {
-    const sizes = Array.from({ length: +d.leagues }, (_, i) => +d[`n${i}`]);
-    if (sum(sizes) !== +d.total) return { error: `全体のチーム数は${sum(least())}〜${sizes.length * MAX_TEAMS}で入力してください` };
-    return planGroups(S.T, sizes); // 開いているあいだに、ほかの端末で変わっていても、いまのデータから作る
-  };
-  // グループごとの最低のチーム数（枠に置いてあるチームより少なくしない）
-  const least = () => Array.from({ length: +f.leagues.value }, (_, i) => Math.max(2, real.filter(t => t.g === gs[i]?.id).length));
-  const names = () => {
-    const used = gs.map(g => g.letter), free = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].filter(c => !used.includes(c)), kind = gs.some(g => g.name.endsWith('リーグ')) ? 'リーグ' : 'グループ';
-    return Array.from({ length: +f.leagues.value }, (_, i) => gs[i]?.name || `${free[i - gs.length]}${kind}`);
-  };
-  // 全体のチーム数をグループに分けて、グループごとの欄に入れる
-  const drawSizes = sizes => {
-    const mins = least();
-    f.querySelector('#sizes').innerHTML = names().map((name, i) => field(esc(name), `n${i}`, sizes[i], `type="number" inputmode="numeric" min="${mins[i]}" max="${MAX_TEAMS}"`)).join('');
-  };
-  const show = () => {
-    const d = Object.fromEntries(new FormData(f)), r = plan(d), n = +d.total, left = real.length - n;
-    f.querySelector('#plan').innerHTML = planBox(r.error ? [['確認', r.error]] : [
-      ['枠の数', `${n}`],
-      ['登録したチーム', `${real.length}チーム${left > 0 ? `（枠が${left}つ足りません）` : left < 0 && real.length ? `（枠が${-left}つ空きます）` : ''}`],
-      ...(r.added && L.list(T.matches).some(m => m.k === 'g') ? [['増えた枠の対戦', '保存した後に「日程・結果」の「足りない対戦を追加」で作ります']] : []),
-    ]);
-  };
-  drawSizes(gs.length ? gs.map(g => Math.max(2, g.n)) : L.splitTeams(+f.total.value, least(), MAX_TEAMS));
-  f.total.value = sum([...f.querySelectorAll('#sizes input')].map(x => +x.value));
-  f.addEventListener('input', e => {
-    if (['f-total', 'f-leagues'].includes(e.target.id)) {
-      const mins = least();
-      // グループを増やして足りなくなったら、最低の数まで増やす
-      if (e.target.id === 'f-leagues' && +f.total.value < sum(mins)) f.total.value = sum(mins);
-      drawSizes(L.splitTeams(+f.total.value, mins, MAX_TEAMS) || mins);
-    } else if (e.target.closest('#sizes')) f.total.value = sum([...f.querySelectorAll('#sizes input')].map(x => +x.value));
-    show();
-  });
-  show();
-}
-
 // 予選：コート数・開始時刻・試合時間から、グループの総当たりの対戦と時刻をまとめて決める
 function leagueDialog() {
   const T = S.T, dates = L.cupDates(T), gs = L.groupLetters(T), now = timeOf(T, 'g'), again = L.list(T.matches).some(m => m.k === 'g');
-  if (!groupsReady(T)) { toast('先に、グループとチーム数を決めてください'); return groupsDialog(); }
+  if (!groupsReady(T)) { toast('先に、グループとチーム数を決めてください'); return boardDialog(); }
   const play = T.leaguePlay || (again ? null : L.DEFAULT_PLAY_FORMAT);
   // 最初の位置を入力欄の外にして、スマホで開いたときにキーボードが出ないようにする
   const f = openDialog(again ? '予選を組み直す' : '予選を作る', `
-    <p class="sub" tabindex="-1" autofocus style="outline:0">${gs.map(g => `${esc(g.name)} ${g.n}チーム`).join('、')}<br>チーム数は、「チーム」の「グループを作る」で変えられます。</p>
+    <p class="sub" tabindex="-1" autofocus style="outline:0">${gs.map(g => `${esc(g.name)} ${g.n}チーム`).join('、')}<br>チーム数は、「チームと組み合わせ」で変えられます。</p>
     <div class="two">${courtField(L.courtsOf(T).length || 2)}${field('開始時刻', 'start', now?.from || '09:00', 'type="time"')}</div>
     ${playFields('lg', play, T.leagueRules, '予選リーグの試合形式')}
     ${gapField(gapOf(now?.date || dates[0], 'g', play))}
     ${dates.length > 1 ? field('1日の終わり（入りきらない試合は次の日へ）', 'until', '17:00', 'type="time"') : ''}
     <div class="play-note" id="plan" aria-live="polite"></div>
-    <p class="sub">${again ? '登録済みの対戦と審判はそのままで、時刻とコートを組み直します。' : hasEmptySlot(T) ? 'チームが決まっていない枠は、空白で表示します。チームは、作った後でも「組み合わせを決める」で入れられます。' : ''}昼休みを入れるときは、作った後に表の時刻を押し、後の時刻をまとめてずらしてください。</p>`,
+    <p class="sub">${again ? '登録済みの対戦と審判はそのままで、時刻とコートを組み直します。' : hasEmptySlot(T) ? 'チームが決まっていない枠は、空白で表示します。チームは、作った後でも「チームと組み合わせ」で入れられます。' : ''}昼休みを入れるときは、作った後に表の時刻を押し、後の時刻をまとめてずらしてください。</p>`,
   again ? '組み直す' : '予選を作る', d => {
     const lg = readPlayFields(d, 'lg');
     if (lg.error) return lg.error;
@@ -854,7 +803,7 @@ function leagueDialog() {
   });
   const plan = (d, lg) => planLeague(T, { courts: +d.courts, start: d.start, minutes: playMinutes(lg.play), gap: d.gap === '' ? NaN : +d.gap, until: d.until });
   const show = () => {
-    const d = Object.fromEntries(new FormData(f)), lg = readPlayFields(d, 'lg'), r = lg.error ? lg : plan(d, lg);
+    const d = readForm(f), lg = readPlayFields(d, 'lg'), r = lg.error ? lg : plan(d, lg);
     f.querySelector('#plan').innerHTML = r.error ? planBox([['確認', r.error]]) : planBox([
       ['試合数', `${r.count}試合`],
       ['予選の時間', `${dates.length > 1 ? `${day(r.date)} ` : ''}${d.start}〜${r.endDate !== r.date ? `${day(r.endDate)} ` : ''}${r.end}`],
@@ -910,45 +859,74 @@ function teamMove(id, to) {
     ...(ranked ? [['確認', '決勝トーナメントの組み合わせは変わりません。チーム数が変わるリーグの順位の枠を確かめてください']] : [])] };
 }
 
-// 組み合わせを決める：チームを、リーグの枠（A1・A2…）に置く。保存するまでは、この画面の中だけで変わる
+// チームと組み合わせ：チームの追加、グループの数、枠（A1・A2…）への配置を、1つの画面で決める
+// チームは「追加」を押すたびに保存する。グループと置いた場所は、「保存」を押すまでこの画面の中だけで変わる
 function boardDialog() {
-  const first = JSON.stringify(boardOf(S.T)), { groups, items } = JSON.parse(first), slots = groups.flatMap(g => g.slots), added = {};
+  const T = S.T, first = JSON.stringify(boardOf(T)), { groups, items } = JSON.parse(first), mine = new Set(); // mine は、この画面で追加したチーム
+  const rows = groups.map(g => g.slots.map(s => s.now)), start = JSON.stringify(rows); // rows[グループの番号][枠の番号] = 置いたチームのid。空きは ''
+  const least = L.list(T.matches).length ? groups.length : Math.min(1, groups.length); // 対戦を作った後は、グループを減らせない
+  let auto = !groups.length; // はじめてグループを作るあいだは、チームを追加するたびに枠の数も合わせる
   let held = ''; // 押して選んだチームのid
-  const slotOf = id => slots.find(s => s.now === id);
-  // 新しく登録したチームには、保存したときに付くロゴを先に見せる
-  const team = id => ({ ...items[id], logo: added[id] ? findLogo(knownLogos(), items[id].name) : S.T.teams[id]?.logo });
+  const team = id => ({ ...items[id], logo: S.T.teams[id] ? S.T.teams[id].logo : items[id].logo });
+  const at = id => { for (const [i, row] of rows.entries()) if (row.includes(id)) return [i, row.indexOf(id)]; return null; };
+  const waiting = () => Object.keys(items).filter(id => !at(id));
   // 最初の位置を入力欄の外にして、スマホで開いたときにキーボードが出ないようにする
-  const f = openDialog('組み合わせを決める', `<div class="add-item" tabindex="-1" autofocus>${field('チーム名を登録', 'new', '', 'maxlength="40" autocomplete="off" placeholder="チーム名" data-name')}<button class="btn" id="add">登録</button></div>
-    <p class="sub">${slots.length ? 'チームを押さえたまま動かして、枠に置きます。チームを押してから、枠を押しても置けます。' : '枠はまだありません。「チーム」の「グループを作る」でグループとチーム数を決めると、A1・A2…の枠ができます。'}</p>
-    <div class="board"><div class="top">${logoRow('board')}<div class="pool" data-drop=""></div></div><div class="leagues"></div></div>`, '保存', () => {
-    if (JSON.stringify(boardOf(S.T)) !== first) return 'ほかの端末でチームが変更されました。この画面を閉じて、もう一度開いてください';
-    const r = arrangeTeams(S.T, slots, added), empty = slots.filter(s => !s.now).length;
-    // 仮の名前の枠に新しいチームを置いたときは、枠にいたチームの名前が変わるので、ロゴもそのチームに入れる
-    const p = withDel(r.patch), pics = logos.put(p, Object.fromEntries(slots.filter(s => added[s.now] && isTempName(S.T.teams[s.was].name)).map(s => [s.now, s.was])));
-    const go = () => save(p, `組み合わせを保存しました${empty ? `。空きの枠が${empty}つあります` : ''}`, pics);
+  const f = openDialog('チームと組み合わせ', `<h3 class="part-head" tabindex="-1" autofocus><b>1</b>チームを追加</h3>
+    <div class="add-item">${field('チーム名', 'team', '', 'maxlength="40" placeholder="チーム名" data-name data-suggest')}<button class="btn" id="add">追加</button></div>
+    <p class="warn" id="add-err" role="alert"></p>
+    ${logoRow('new')}
+    <p class="sub">文字を入れると、これまでのチーム名が出ます。選ぶと、前に登録したロゴと一緒に追加します。</p>
+    <h3 class="part-head"><b>2</b>グループを作る</h3>
+    <label>グループ数<select id="f-leagues" name="leagues">${least ? '' : opt(0, 'まだ作らない', groups.length)}${Array.from({ length: MAX_LEAGUES }, (_, i) => i + 1).filter(n => n >= least).map(n => opt(n, `${n}グループ`, groups.length)).join('')}</select></label>
+    <h3 class="part-head"><b>3</b>組み合わせを決める</h3>
+    <p class="sub">チームを押してから、枠を押して置きます。押さえたまま動かしても置けます。</p>
+    <div class="board"><div class="top"><div class="pool" data-drop=""></div>${logoRow('held')}</div><div class="leagues"></div></div>`, '保存', () => {
+    if (name.value.trim()) return `「${name.value.trim()}」は、まだ追加していません。「追加」を押すか、名前を消してください`;
+    const now = boardOf(S.T);
+    if ([...mine].some(id => !S.T.teams[id])) return 'チームを保存しています。少し待ってから、もう一度押してください';
+    for (const id of mine) delete now.items[id];
+    if (JSON.stringify(now) !== first) return 'ほかの端末でチームが変更されました。この画面を閉じて、もう一度開いてください';
+    const r = JSON.stringify(rows) === start ? { patch: {} } : planBoard(S.T, rows);
+    if (r.error) return r.error;
+    const p = withDel(r.patch), pics = logos.put(p), rest = waiting().length, empty = rows.flat().filter(id => !id).length;
     if (!Object.keys(p).length) return;
-    if (!r.lost) return go();
-    ask(`相手が変わる試合があるため、入力済みの結果${r.lost}試合分が消えます。元には戻せません。`, '結果を消して保存').then(ok => { if (ok) { go(); $('dlg').close(); } });
+    const go = () => save(p, `保存しました${rest && rows.length ? `。置いていないチームが${rest}つあります` : ''}${empty ? `。空きの枠が${empty}つあります` : ''}`, pics);
+    const gone = [r.lost && `相手が変わる試合があるため、入力済みの結果${r.lost}試合分が消えます。`, r.games && `減らした枠の対戦${r.games}試合が消えます。`].filter(Boolean).join('');
+    if (!gone) return void go();
+    ask(`${gone}元には戻せません。`, '消して保存').then(ok => { if (ok) { go(); $('dlg').close(); } });
     return ''; // 確かめているあいだは、この画面を開いたままにする
   });
-  const box = f.querySelector('.board'), name = f.querySelector('#f-new'), err = f.querySelector('.err');
-  // ロゴの登録欄は、選んでいるチーム（なければ、入力しているチーム名）のもの
-  const logos = wireLogos(f, [{ key: 'board', hint: 'チームを押すと、ロゴを登録できます', team: () => held ? { ...team(held), id: held } : newTeam('new', name.value) }], () => draw());
+  const box = f.querySelector('.board'), name = f.querySelector('#f-team'), err = f.querySelector('#add-err'), count = f.querySelector('#f-leagues');
+  // ロゴの登録欄。上は入力しているチーム（名前を入れる前でも選べる）、下は押して選んだチーム
+  const logos = wireLogos(f, [{ key: 'new', hint: 'チームのロゴ', team: () => newTeam('new', name.value) || { id: 'new', name: '' } }, { key: 'held', team: () => held ? { ...team(held), id: held } : null }], () => draw());
+
+  const item = id => `<button type="button" class="item" data-item="${esc(id)}" aria-pressed="${held === id}">${badge(logos.show({ ...team(id), id }))}<span>${esc(items[id].name)}</span></button>`;
   const draw = () => {
-    const item = id => `<button type="button" class="item" data-item="${esc(id)}" aria-pressed="${held === id}">${badge(logos.show({ ...team(id), id }))}<span>${esc(items[id].name)}</span></button>`;
-    const rest = Object.keys(items).filter(id => !slotOf(id)), focus = box.contains(document.activeElement);
-    box.querySelector('.pool').innerHTML = `<h3>置いていないチーム${rest.length ? `（${rest.length}）` : ''}</h3>${rest.map(item).join('') || `<p class="sub">${slots.some(s => s.now) ? 'ここへ戻すと、枠から外れます。' : 'チーム名を登録すると、ここに並びます。'}</p>`}
-      ${added[held] ? '<button type="button" class="link" id="undo">選んだチームの登録をやめる</button>' : ''}`;
-    box.querySelector('.leagues').innerHTML = groups.filter(g => g.slots.length).map(g => `<section><h3>${esc(g.name)}</h3>${g.slots.map(s => `<div class="place" data-drop="${slots.indexOf(s)}"><b>${esc(s.name)}</b>${s.now ? item(s.now) : `<button type="button" class="vacant" aria-label="${esc(s.name)} 空き">空き</button>`}</div>`).join('')}</section>`).join('');
+    if (!f.isConnected) return;
+    const rest = waiting(), focus = box.contains(document.activeElement), gs = groupNames(S.T, rows.length);
+    box.querySelector('.pool').innerHTML = `<h3>置いていないチーム${rest.length ? `（${rest.length}）` : ''}</h3>${rest.map(item).join('') || `<p class="sub">${rows.flat().some(Boolean) ? 'ここへ戻すと、枠から外れます。' : 'チームを追加すると、ここに並びます。'}</p>`}
+      ${mine.has(held) ? '<button type="button" class="link" id="undo">選んだチームの追加を取り消す</button>' : ''}`;
+    box.querySelector('.leagues').innerHTML = gs.map((g, i) => `<section><h3>${esc(g.name)}</h3>
+      <div class="size"><button type="button" data-size="${i}" data-by="-1" aria-label="${esc(g.name)}の枠を1つ減らす"${rows[i].length <= 2 ? ' disabled' : ''}>−</button><span>${rows[i].length}チーム</span><button type="button" data-size="${i}" data-by="1" aria-label="${esc(g.name)}の枠を1つ増やす"${rows[i].length >= MAX_TEAMS ? ' disabled' : ''}>＋</button></div>
+      ${rows[i].map((id, k) => `<div class="place" data-drop="${i}-${k}"><b>${esc(g.letter)}${k + 1}</b>${id ? item(id) : `<button type="button" class="vacant" aria-label="${esc(g.letter)}${k + 1} 空き">空き</button>`}</div>`).join('')}</section>`).join('')
+      || '<p class="sub">グループ数を選ぶと、チームを置く枠（A1・A2…）が出ます。</p>';
     if (focus) box.querySelector(held ? '[aria-pressed=true]' : '[data-item], .vacant')?.focus({ preventScroll: true });
     logos.draw();
   };
-  // チームを枠（drop は枠の番号。'' は「置いていないチーム」）へ移す。先にいたチームとは、場所を入れ替える
+  // 枠の数を n にする。減らした枠にいたチームは「置いていないチーム」へ戻る
+  const resize = (i, n) => { while (rows[i].length > n) rows[i].pop(); while (rows[i].length < n) rows[i].push(''); };
+  // 登録したチームの数を、グループへなるべく同じ数に分ける
+  const share = () => {
+    if (!auto || !rows.length) return;
+    const mins = rows.map(row => Math.max(2, row.findLastIndex(Boolean) + 1)), total = Math.max(Object.keys(items).length, mins.reduce((a, b) => a + b, 0));
+    (L.splitTeams(total, mins, MAX_TEAMS) || rows.map(() => MAX_TEAMS)).forEach((n, i) => resize(i, n));
+  };
+  // チームを枠（drop は「グループの番号-枠の番号」。'' は「置いていないチーム」）へ移す。先にいたチームとは、場所を入れ替える
   const put = (id, drop) => {
-    const from = slotOf(id), to = slots[drop === '' ? -1 : drop];
-    if (from !== to) {
-      if (from) from.now = to?.now || '';
-      if (to) to.now = id;
+    const from = at(id), [i, k] = drop.split('-');
+    if (from?.join('-') !== drop) {
+      if (from) rows[from[0]][from[1]] = drop ? rows[i][k] : '';
+      if (drop) rows[i][k] = id;
     }
     held = '';
     draw();
@@ -958,26 +936,46 @@ function boardDialog() {
     err.textContent = same ? `「${text}」は、もう登録しています` : text ? '' : 'チーム名を入力してください';
     name.focus();
     if (same || !text) return;
-    const id = L.uid('t');
-    items[id] = added[id] = { name: text, color: L.COLORS[Object.keys(items).length % L.COLORS.length] };
+    const id = L.uid('t'), t = { name: text, g: '', color: L.COLORS[Object.keys(items).length % L.COLORS.length], order: Date.now() }, p = { [`teams.${id}`]: t };
+    const pics = logos.put(p, { new: id }, ['new']);
+    items[id] = { name: text, color: t.color, logo: t.logo || findLogo(knownLogos(), text) }; // 画面には、保存したときに付くロゴを先に見せる
+    mine.add(id);
+    save(p, `「${text}」を追加しました`, pics).then(ok => {
+      if (!ok) { forget(id); err.textContent = `「${text}」を追加できませんでした`; }
+      share(); draw();
+    });
     name.value = '';
-    logos.rename('new', id);
-    draw();
-    needLogos([team(id).logo], () => { if (f.isConnected) draw(); });
+    logos.clear('new');
+    held = '';
+    share(); draw();
+    needLogos([items[id].logo], draw);
   };
+  const forget = id => { const p = at(id); if (p) rows[p[0]][p[1]] = ''; delete items[id]; mine.delete(id); logos.clear(id); if (held === id) held = ''; };
   f.querySelector('#add').onclick = e => { e.preventDefault(); register(); }; // 入力欄で Enter を押したときも、ここに来る
+  name.addEventListener('suggest', register); // 候補を選んだら、そのまま追加する
+  name.addEventListener('input', () => { err.textContent = f.querySelector('.err').textContent = ''; if (held) { held = ''; draw(); } });
+  count.onchange = () => {
+    while (rows.length > +count.value) rows.pop();
+    while (rows.length < +count.value) rows.push(['', '', '', ''].slice(0, auto ? 2 : 4));
+    share(); draw();
+  };
   wireDrag(box, {
     onDrop: put,
     onTap(el) {
-      const id = el.closest('[data-item]')?.dataset.item, drop = el.closest('[data-drop]')?.dataset.drop;
-      if (el.id === 'undo') { delete items[held]; delete added[held]; const s = slotOf(held); if (s) s.now = ''; held = ''; return draw(); }
+      const size = el.closest('[data-size]'), id = el.closest('[data-item]')?.dataset.item, drop = el.closest('[data-drop]')?.dataset.drop;
+      if (size) { auto = false; resize(+size.dataset.size, rows[size.dataset.size].length + +size.dataset.by); return draw(); }
+      if (el.id === 'undo') {
+        const { name: text } = items[held], p = { [`teams.${held}`]: DEL };
+        forget(held); share(); draw();
+        return void save(p, `「${text}」の追加を取り消しました`);
+      }
       if (drop === undefined) return;
       if (!held) { if (id) { held = id; draw(); } else if (drop !== '') toast('先に、置くチームを押してください'); return; }
       if (id === held) { held = ''; return draw(); }
       if (drop !== '' || !id) return put(held, drop);
       // 「置いていないチーム」の別のチームを押した：枠のチームを選んでいたら入れ替え、そうでなければ選び直し
-      const s = slotOf(held);
-      if (s) return put(id, slots.indexOf(s));
+      const s = at(held);
+      if (s) return put(id, s.join('-'));
       held = id;
       draw();
     },
@@ -985,10 +983,9 @@ function boardDialog() {
   // 保存していない変更があれば、閉じる前に確かめる
   const d = $('dlg'), end = new AbortController();
   const leave = async e => {
-    const { groups: g } = JSON.parse(first), changed = Object.keys(added).length || logos.changed() || g.flatMap(x => x.slots).some((s, i) => s.now !== slots[i].now);
-    if (changed) {
+    if (JSON.stringify(rows) !== start || logos.changed()) {
       e.preventDefault();
-      if (!await ask('置いた内容を保存せずに閉じます。', '保存せずに閉じる')) return;
+      if (!await ask('グループと置いた場所を保存せずに閉じます。追加したチームは残ります。', '保存せずに閉じる')) return;
     }
     d.close();
   };
@@ -1059,8 +1056,7 @@ function wireLogos(f, rows, after = () => {}) {
     draw,
     show: t => ({ ...t, logo: logo(t) }),
     changed: () => Object.keys(picked).length > 0,
-    rename(from, to) { if (from in picked) { picked[to] = picked[from]; delete picked[from]; } },
-    clear() { for (const id of Object.keys(picked)) delete picked[id]; },
+    clear(id) { delete picked[id]; },
     // 選んだロゴを、保存する変更 p に足す。戻り値は一緒に登録する画像 { id: data }
     // ids は、入力していた新しいチームなどの、登録するid { 画面でのid: 登録するid }。only があれば、その欄の新しいチームだけを見る
     put(p, ids = {}, only) {
@@ -1075,6 +1071,14 @@ function wireLogos(f, rows, after = () => {}) {
     },
   };
 }
+
+// 新しいチーム名の入力欄に、これまでに登録したチームを、ロゴと一緒に候補に出す
+wireSuggest($('dlg'), {
+  load: loadLogos,
+  past: () => pastList,
+  taken: () => [...L.list(S.T?.teams).map(t => t.name), ...[...$('dlg').querySelectorAll('[data-item]')].map(x => x.textContent.trim())],
+  mark: (t, redraw) => { const logo = t.logo || findLogo(knownLogos(), t.name); needLogos([logo], redraw); return badge({ ...t, logo }); },
+});
 
 // ---------- 編集できる人（管理者だけ） ----------
 
@@ -1103,7 +1107,7 @@ function drawPeople() {
 function peopleDialog() {
   // 最初の位置を一覧にして、スマホで開いたときにキーボードが出ないようにする
   openDialog('編集できる人', `<div class="score" id="people" tabindex="-1" autofocus></div>
-    ${field('Googleアカウントのメールアドレスで許可', 'email', '', 'type="email" inputmode="email" autocomplete="off" maxlength="254" placeholder="例 name@gmail.com"')}
+    ${field('Googleアカウントのメールアドレスで許可', 'email', '', 'inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="254" placeholder="例 name@gmail.com"')}
     <p class="sub">許可した人は、すべてのカップ戦を登録・編集・削除できます。許可を決められるのは管理者だけです。</p>`, '許可する', d => {
     const email = memberKey(d.email);
     if (!email) return 'メールアドレスを入力してください';
@@ -1431,7 +1435,7 @@ const actions = {
       }
       const cid = L.uid('c');
       commit(store.create(cid, { ...v, ...(lg.play ? { leaguePlay: lg.play } : {}), ...(lg.rules ? { leagueRules: lg.rules } : {}), teams: {}, groups: {}, brackets: {}, matches: {} }), 'カップ戦を追加しました');
-      location.hash = `${cid}/teams`; // 次は、チームを追加する
+      location.hash = `${cid}/teams`; // 次は、チームを追加して組み合わせを決める
     }, isNew ? '' : '<button type="button" class="btn danger" id="del">カップ戦を削除</button>');
     wirePlayFields(f);
     if (!isNew) f.querySelector('#del').onclick = async () => {
@@ -1466,9 +1470,8 @@ const actions = {
     })(), '見本をテストデータに入れ替えました');
   },
 
-  // id があれば、そのグループの名前の変更・削除。なければ、グループを作る
+  // グループの名前の変更・削除
   group(id) {
-    if (!id) return groupsDialog();
     const g = S.T.groups[id];
     const f = openDialog('グループの変更', field('グループ名', 'name', g.name, 'maxlength="20" required'), '保存', d => {
       const name = d.name.trim();
@@ -1486,37 +1489,12 @@ const actions = {
   },
 
   // 1チームずつ追加する。追加した後も画面を開いたままにして、続けて入力できるようにする
-  // チーム名とロゴを、1チームずつ一緒に登録する。グループには入れず、「組み合わせを決める」で枠に置く
-  'add-team'() {
-    const done = [];
-    const f = openDialog('チームを追加', `${field('チーム名', 'name', '', 'maxlength="40" autocomplete="off" placeholder="チーム名" data-name')}
-      ${logoRow('new')}
-      <p class="sub">ロゴは、なくても追加できます。後から付けるときや変えるときは、一覧のチームを押してください。</p>
-      <p class="sub" id="added" role="status"></p>`, '追加', d => {
-      const text = d.name.trim(), teams = L.list(S.T.teams), id = L.uid('t');
-      if (!text) return 'チーム名を入力してください';
-      if ([...teams.map(t => t.name), ...done].some(x => nameKey(x) === nameKey(text))) return `「${text}」は、もう登録しています`;
-      const p = { [`teams.${id}`]: { name: text, g: '', color: L.COLORS[teams.length % L.COLORS.length], order: Date.now() } };
-      const pics = logos.put(p, { new: id }), saved = save(p, `「${text}」を追加しました`, pics);
-      const show = () => { f.querySelector('#added').textContent = done.length ? `追加したチーム（${done.length}）：${done.join('、')}` : ''; };
-      done.push(text);
-      show();
-      saved.then(ok => { if (!ok) { done.splice(done.indexOf(text), 1); show(); f.querySelector('.err').textContent = `「${text}」を追加できませんでした`; } });
-      name.value = '';
-      logos.clear(); logos.draw();
-      name.focus();
-      return ''; // 開いたままにする
-    });
-    // ロゴは、チーム名を入れる前でも選べる
-    const name = f.querySelector('#f-name'), logos = wireLogos(f, [{ key: 'new', hint: 'チームのロゴ', team: () => newTeam('new', name.value) || { id: 'new', name: '' } }]);
-  },
-
   team(id) {
     const t = S.T.teams[id], mine = L.list(S.T.matches).filter(m => m.k === 'g' && [m.h, m.a].includes(`T:${id}`));
-    const f = openDialog('チームの変更', `${field('チーム名', 'name', shownName(t.name), 'maxlength="40" required autocomplete="off" data-name')}
+    const f = openDialog('チームの変更', `${field('チーム名', 'name', shownName(t.name), 'maxlength="40" required data-name')}
       <div class="two"><label>グループ<select id="f-g" name="g">${L.list(S.T.groups).map(g => opt(g.id, g.name, t.g)).join('')}${opt('', 'グループなし', t.g)}</select></label>${field('チームの色', 'color', color(t.color), 'type="color"')}</div>
       ${logoRow(id)}
-      ${mine.length ? '<p class="sub">グループを変えると、対戦も移した先のグループに合わせて作り直します。ほかのチームと場所を入れ替えるときは「組み合わせを決める」を使ってください。</p>' : ''}`, '保存', d => {
+      ${mine.length ? '<p class="sub">グループを変えると、対戦も移した先のグループに合わせて作り直します。ほかのチームと場所を入れ替えるときは「チームと組み合わせ」を使ってください。</p>' : ''}`, '保存', d => {
       const name = d.name.trim() || (isTempName(t.name) ? t.name : ''); // 決まっていない枠は、空白のまま色などを変えられる
       if (!name) return 'チーム名を入力してください';
       const p = { [`teams.${id}.name`]: name, [`teams.${id}.color`]: d.color }, pics = logos.put(p);
@@ -1611,7 +1589,7 @@ const actions = {
     };
     const timing = (d, items, bp) => planFinals(T, items, { date: d.date || dates[0], start: d.at, minutes: playMinutes(bp.play), gap: d.gap === '' ? NaN : +d.gap, courts: +d.courts || 0 });
     const show = () => {
-      const d = Object.fromEntries(new FormData(f)), bp = readPlayFields(d, 'bp'), built = bp.error ? bp : build(d, 'x');
+      const d = readForm(f), bp = readPlayFields(d, 'bp'), built = bp.error ? bp : build(d, 'x');
       const r = built.error || !d.at ? built : timing(d, built.items, bp), early = g && d.at && (d.date || dates[0]) === g.lastDate && d.at < g.end;
       f.querySelector('#plan').innerHTML = planBox([
         ...(g ? [['予選の終わり', `${dates.length > 1 ? `${day(g.lastDate)} ` : ''}${g.end}ごろ`]] : []),
@@ -1634,7 +1612,7 @@ const actions = {
       f.querySelector('#place').hidden = !place;
       // 選択欄では長い説明が途中で切れるので、選んだ形式の説明を下に全部出す
       f.querySelector('#place').textContent = place ? `${L.PLACE_PRESETS.find(([v]) => v === f.fmt.value)[1]}。リーグの順位と、前の試合の勝者・敗者から対戦相手が自動で入ります。組み合わせは作成後に試合を開いて変更できます。` : '';
-      [f.querySelector('#f-name').value, f.start.value] = presets[f.fmt.value];
+      [f['f-name'].value, f['f-start'].value] = presets[f.fmt.value];
     };
     show();
   },
@@ -1672,7 +1650,7 @@ function watchIndex() {
 }
 
 // 編集できない状態では、ボタンが表示されていなくても編集用の操作を実行しない
-const EDIT_ACTIONS = new Set(['people', 'allow', 'deny', 'revoke', 'match', 'slot', 'time', 'add-time', 'schedule', 'league', 'finals', 'fill', 'poster', 'cup-info', 'cup-del', 'cup-hide', 'cup-show', 'swap-testdata', 'group', 'add-team', 'team', 'board', 'move-cancel', 'robin', 'bracket', 'edit-bracket']);
+const EDIT_ACTIONS = new Set(['people', 'allow', 'deny', 'revoke', 'match', 'slot', 'time', 'add-time', 'schedule', 'league', 'finals', 'fill', 'poster', 'cup-info', 'cup-del', 'cup-hide', 'cup-show', 'swap-testdata', 'group', 'team', 'board', 'move-cancel', 'robin', 'bracket', 'edit-bracket']);
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (!b) return;

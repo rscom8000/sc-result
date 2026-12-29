@@ -1,7 +1,7 @@
 // 実行: node --test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ownLogo, clubKey, withLogos, pastLogos, findLogo, addKnownLogos, isLogoId, isLogoData, trimBox } from '../js/logo.js';
+import { ownLogo, clubKey, withLogos, pastTeams, mergeTeams, findLogo, addKnownLogos, isLogoId, isLogoData, trimBox } from '../js/logo.js';
 import { cleanCup } from '../js/logic.js';
 import { DEL } from '../js/store.js';
 
@@ -28,8 +28,10 @@ test('ロゴ：形の正しいidと画像だけを使う', () => {
 });
 
 test('ロゴ：過去のカップ戦から、同じ名前、同じクラブの順に、新しいものを探す', () => {
-  const known = pastLogos([{ start: '2025-01-01', teams: { a: { name: 'VEGA.jr', logo: A }, b: { name: 'アビリスタ H', logo: A } } }, null, { start: '2026-01-01', teams: { c: { name: 'VEGA jr', logo: B }, d: { name: 'アビリスタ M', logo: B }, e: { name: 'NEOS' } } }]);
-  assert.equal(known.length, 4);
+  const known = pastTeams([{ start: '2025-01-01', teams: { a: { name: 'VEGA.jr', logo: A }, b: { name: 'アビリスタ H', logo: A } } }, null, { start: '2026-01-01', teams: { c: { name: 'VEGA jr', logo: B }, d: { name: 'アビリスタ M', logo: B }, e: { name: 'NEOS' } } }]);
+  assert.equal(known.length, 5);
+  // 候補用：書き方だけが違う名前は新しいほうを1つ。ロゴは、あるものを使う
+  assert.deepEqual(mergeTeams([{ name: 'ＶＥＧＡ．ｊｒ', logo: '' }, ...known]).map(t => [t.name, t.logo]), [['ＶＥＧＡ．ｊｒ', B], ['アビリスタ M', B], ['NEOS', ''], ['アビリスタ H', A]]);
   assert.deepEqual(['vega.jr', 'アビリスタ H', 'アビリスタ', 'NEOS', ''].map(n => findLogo(known, n)), [B, A, B, '', '']);
 });
 

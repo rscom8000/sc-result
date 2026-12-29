@@ -9,7 +9,7 @@ const FILTER = icon('M3 6h18M7 12h10M10 18h4'), MENU = icon('M4 7h16M4 12h16M4 1
 // 項目の { 絵柄, 名前, 説明 }。名前がなければ、元のボタンの名前を使う
 const ITEMS = {
   league: { d: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', note: '対戦と時刻を決める' },
-  board: { d: 'M4 5h6v5H4zM14 5h6v5h-6zM4 14h6v5H4zM14 14h6v5h-6z', note: 'チームを枠に置く' },
+  board: { d: 'M4 5h6v5H4zM14 5h6v5h-6zM4 14h6v5H4zM14 14h6v5h-6z', note: '追加・グループ・配置' },
   bracket: { d: 'M4 5h5v6h6M4 19h5v-8M15 11h5', note: '順位別・勝ち上がり' },
   finals: { d: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2', note: '何時から始めるか' },
   schedule: { d: 'M3 5h18v14H3zM12 5v14M12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z', name: 'コートと時間', note: '数・試合の長さ' },

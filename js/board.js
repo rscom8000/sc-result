@@ -1,7 +1,8 @@
-// 組み合わせを決める画面：リーグの枠（A1・A2…）と、枠に置くチーム
+// 「チームと組み合わせ」の画面：リーグの枠（A1・A2…）と、枠に置くチーム
 // 前半は計算だけ、後半はチームを指やマウスで動かす操作
 
 import { list, uid, played, groupLetters } from './logic.js';
+import { planGroups } from './plan.js';
 import { pinReferees } from './referee.js';
 import { isTempName } from './suggest.js';
 
@@ -17,28 +18,22 @@ export function boardOf(T) {
 }
 
 // 置いた結果を、保存用の変更にする（patch の null は「消す」）。戻り値は { patch, lost: 消える結果の数 }
-//   slots はすべてのリーグの枠。added は画面で新しく登録したチーム { id: { name, color } }
+//   slots はすべてのリーグの枠
 // 枠にいたチームの予選の対戦・時刻・審判を、新しく置いたチームが引き継ぐ。時刻とコートは変わらない
 // 枠から外したチームは「グループなし」に残り、空いた枠には仮の名前のチームを入れる
-export function arrangeTeams(T, slots, added = {}) {
+export function arrangeTeams(T, slots) {
   const patch = {}, to = {}, placed = new Set(slots.map(s => s.now)), temp = id => isTempName(T.teams[id]?.name);
   for (const s of slots) {
-    const was = T.teams[s.was], order = was.order ?? 0, fresh = added[s.now];
+    const was = T.teams[s.was], order = was.order ?? 0;
     if (s.now === s.was || (!s.now && temp(s.was))) continue;
-    // 仮の名前の枠に新しいチームを置いたときは、名前を変えるだけでよい
-    if (fresh && temp(s.was)) {
-      Object.assign(patch, { [`teams.${s.was}.name`]: fresh.name, [`teams.${s.was}.color`]: fresh.color });
-      continue;
-    }
     const id = to[s.was] = s.now || uid('t');
-    if (s.now && !fresh) Object.assign(patch, { [`teams.${id}.g`]: was.g, [`teams.${id}.order`]: order });
-    else patch[`teams.${id}`] = { ...(fresh || { name: `チーム${s.name}`, color: was.color }), g: was.g, order };
+    if (s.now) Object.assign(patch, { [`teams.${id}.g`]: was.g, [`teams.${id}.order`]: order });
+    else patch[`teams.${id}`] = { name: `チーム${s.name}`, color: was.color, g: was.g, order };
   }
   for (const id of Object.keys(to)) {
     if (temp(id)) patch[`teams.${id}`] = null;
     else if (!placed.has(id)) patch[`teams.${id}.g`] = '';
   }
-  Object.entries(added).filter(([id]) => !placed.has(id)).forEach(([id, t], i) => { patch[`teams.${id}`] = { ...t, g: '', order: Date.now() + i }; });
 
   // 決勝トーナメントでは、枠で決めた審判も直接選んだ対戦も、いまのチームのまま変えない（仮の名前のチームだけは、置いたチームに替える）
   for (const [path, ref] of Object.entries(pinReferees(T))) {
@@ -60,6 +55,45 @@ export function arrangeTeams(T, slots, added = {}) {
     }
   }
   return { patch, lost };
+}
+
+// 変更を入れたデータを作る（元のデータは変えない）
+export function applyPatch(T, patch) {
+  const X = structuredClone(T);
+  for (const [path, v] of Object.entries(patch)) {
+    const keys = path.split('.'), last = keys.pop(), at = keys.reduce((o, k) => o[k] ??= {}, X);
+    if (v === null) delete at[last]; else at[last] = structuredClone(v);
+  }
+  return X;
+}
+
+// 変更 a の後に変更 b を行うのと同じ変更を、1つにまとめる。Firestore は、親と子（teams.t1 と teams.t1.name）を同時に変えられないため
+// T は a を行う前のデータ。まだ保存していないものを作って消すだけの変更は、なくなる
+export function joinPatches(T, a, b) {
+  const out = structuredClone(a), has = path => path.split('.').reduce((o, k) => o?.[k], T) !== undefined;
+  for (const [path, v] of Object.entries(b)) {
+    const parent = Object.keys(out).find(p => path.startsWith(`${p}.`));
+    if (parent) {
+      if (out[parent]) out[parent] = applyPatch(out[parent], { [path.slice(parent.length + 1)]: v });
+      continue;
+    }
+    for (const p of Object.keys(out)) if (p.startsWith(`${path}.`)) delete out[p];
+    if (v === null && !has(path)) delete out[path]; else out[path] = structuredClone(v);
+  }
+  return out;
+}
+
+// 「チームと組み合わせ」の画面で決めた内容を、保存用の変更にする。rows[グループの番号][枠の番号] は、置いたチームのid（空きは ''）
+// 枠を増やす → チームを置く → 余った枠を減らす、の順に計算する。戻り値は { patch, lost: 消える結果の数, games: 減らした枠のなくなる対戦の数 } または { error }
+export function planBoard(T, rows) {
+  const had = groupLetters(T), sizes = rows.map(r => r.length);
+  const full = Array.from({ length: Math.max(rows.length, had.length) }, (_, i) => Math.max(2, rows[i]?.length ?? 0, had[i]?.n ?? 0));
+  const a = planGroups(T, full);
+  if (a.error) return a;
+  const A = applyPatch(T, a.patch), slots = boardOf(A).groups.flatMap((g, i) => g.slots.map((s, k) => ({ ...s, now: rows[i]?.[k] || '' })));
+  const b = arrangeTeams(A, slots), B = applyPatch(A, b.patch), c = planGroups(B, sizes);
+  if (c.error) return c;
+  return { patch: joinPatches(T, joinPatches(T, a.patch, b.patch), c.patch), lost: b.lost, games: c.games };
 }
 
 // ---------- 動かす操作 ----------

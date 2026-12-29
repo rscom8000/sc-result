@@ -1,23 +1,14 @@
 // 実行: node --test
-// 準備の順番（カップ戦の設定 → チームを追加 → グループを作る → 組み合わせを決める）と、公開しているURL
+// 準備の順番（カップ戦の設定 → チームと組み合わせ → 予選を作る）と、公開しているURL
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { list, groupLetters } from '../js/logic.js';
 import { nextAct, planGroups, planLeague } from '../js/plan.js';
-import { boardOf, arrangeTeams } from '../js/board.js';
+import { boardOf, arrangeTeams, applyPatch as apply } from '../js/board.js';
 import { PUBLIC_BASE_URL } from '../js/poster.js';
 import { TEST_TOURNAMENTS } from '../js/testdata.js';
 
-// 保存と同じように、変更を入れたデータを作る（null は「消す」）
-function apply(T, patch) {
-  const X = structuredClone(T);
-  for (const [path, v] of Object.entries(patch)) {
-    const keys = path.split('.'), last = keys.pop(), at = keys.reduce((o, k) => o[k] ??= {}, X);
-    if (v === null) delete at[last]; else at[last] = structuredClone(v);
-  }
-  return X;
-}
 const cup = n => ({ name: '大会', start: '2027-01-10', end: '2027-01-10', groups: {}, brackets: {}, matches: {}, teams: Object.fromEntries(Array.from({ length: n }, (_, i) => [`t${i}`, { name: `クラブ${i}`, g: '', color: '#112233', order: i }])) });
 const TIME = { courts: 2, start: '09:00', minutes: 15, gap: 5 };
 // 置いていないチームを、空きの枠へ順番に置く
@@ -27,12 +18,11 @@ function fill(T) {
   return apply(T, arrangeTeams(T, slots).patch);
 }
 
-test('準備の順番：設定 → チーム → グループ → 組み合わせ → 予選 → 決勝', () => {
+test('準備の順番：設定 → チームと組み合わせ → 予選 → 決勝', () => {
   assert.equal(nextAct({ ...cup(0), start: '', end: '' }), 'cup-info');
-  assert.equal(nextAct(cup(0)), 'add-team');
-  assert.equal(nextAct(cup(1)), 'add-team');
+  assert.equal(nextAct(cup(0)), 'board');
   let T = cup(8);
-  assert.equal(nextAct(T), 'group');
+  assert.equal(nextAct(T), 'board');
   T = apply(T, planGroups(T, [4, 4]).patch);
   assert.deepEqual(groupLetters(T).map(g => [g.name, g.n]), [['Aグループ', 4], ['Bグループ', 4]]);
   assert.equal(nextAct(T), 'board');
@@ -58,7 +48,7 @@ test('準備の順番：チームの決まらない枠が残っていても、�
 });
 
 test('準備の順番：もう試合のあるカップ戦を、最初の準備へ戻さない', () => {
-  for (const T of Object.values(TEST_TOURNAMENTS)) assert.ok(!['cup-info', 'add-team', 'group', 'league'].includes(nextAct(T)), nextAct(T));
+  for (const T of Object.values(TEST_TOURNAMENTS)) assert.ok(!['cup-info', 'board', 'league'].includes(nextAct(T)), nextAct(T));
   assert.equal(nextAct({ ...cup(4), brackets: { b: { name: '決勝だけの大会' } } }), '');
 });
 

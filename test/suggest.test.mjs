@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { nameKey, isTempName, shownName, briefName, keepTeams, toKeep, changedNames, keptCups } from '../js/suggest.js';
+import { nameKey, isTempName, shownName, briefName, keepTeams, toKeep, changedNames, keptCups, matchTeams } from '../js/suggest.js';
 
 test('チーム名：書き方の違いをそろえて比べる', () => {
   for (const [a, b] of [['ＶＥＧＡ．ｊｒ', 'vega jr'], ['ちべった', 'チベッタ'], ['ﾘﾌﾚ', 'りふれ'], ['FC・アビリスタ', 'fc アビリスタ']]) assert.equal(nameKey(a), nameKey(b));
@@ -40,10 +40,18 @@ test('チーム名の控え：仮の名前や空の名前は残さず、カッ�
   assert.deepEqual(keptCups(undefined), []);
 });
 
-test('チーム名の候補は、どの画面にも出さない', () => {
-  const read = f => readFileSync(new URL(`../js/${f}`, import.meta.url), 'utf8');
-  for (const f of ['app.js', 'suggest.js', 'store.js', 'board.js']) assert.doesNotMatch(read(f), /wireSuggest|data-suggest|matchNames|role=.?listbox|<datalist/, f);
-  assert.doesNotMatch(read('app.js'), /<input[^>]* list=|autocomplete="on"/);
-  // チーム名の入力欄は、ブラウザーの入力履歴も出さない
-  for (const [line] of read('app.js').matchAll(/.*data-name'\).*/g)) assert.match(line, /autocomplete="off"/);
+test('候補：入力した文字を含むチームを、文字で始まるものから出す。登録済みは分ける', () => {
+  const past = [{ name: '太田南FC', logo: '' }, { name: 'FCチベッタ', logo: 'l1' }, { name: 'FCアビリスタ', logo: '' }, { name: 'NEOS', logo: '' }], names = (...a) => { const r = matchTeams(past, ...a); return [r.hits.map(t => t.name), r.used.map(t => t.name)]; };
+  assert.deepEqual(names('ｆｃ'), [['FCチベッタ', 'FCアビリスタ', '太田南FC'], []]);
+  assert.deepEqual(names('fc', ['fc ちべった']), [['FCアビリスタ', '太田南FC'], ['FCチベッタ']]);
+  assert.equal(matchTeams(past, 'ちべ').hits[0].logo, 'l1');
+  for (const none of ['', ' ', '・', 'ない名前']) assert.deepEqual(names(none), [[], []]); // 空白なら、何も出さない
+});
+
+test('候補は、チームを新しく登録する欄だけに出す', () => {
+  const app = readFileSync(new URL('../js/app.js', import.meta.url), 'utf8'), at = [...app.matchAll(/^.*data-suggest'.*$/gm)].map(m => m[0]);
+  assert.equal(at.length, 2);
+  assert.match(at.join('\n'), /const teamField = /);
+  assert.match(at.join('\n'), /field\('チーム名', 'team'/);
+  assert.doesNotMatch(app, /<input[^>]* list=|<datalist/);
 });

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../js/logic.js';
 import { planLeague } from '../js/plan.js';
-import { boardOf, arrangeTeams } from '../js/board.js';
+import { boardOf, arrangeTeams, applyPatch, joinPatches, planBoard } from '../js/board.js';
 import { TEST_TOURNAMENTS } from '../js/testdata.js';
 
 const D = '2026-12-27';
@@ -40,16 +40,17 @@ test('組み合わせ：仮の名前の枠は空きになり、チームは枠�
   assert.deepEqual(arrangeTeams(T, slotsOf(T)), { patch: {}, lost: 0 });
 });
 
-test('組み合わせ：新しいチームは枠の名前を変え、登録済みのチームは枠の対戦を引き継ぐ', () => {
+test('組み合わせ：置いたチームは、空きの枠の対戦を引き継ぐ', () => {
   const T = league([3, 3]), s = slotsOf(T), a1 = s[0].was, b2 = s[4].was;
   T.teams.x = { name: 'VEGA', g: '', color: '#111111', order: 1 };
+  T.teams.new = { name: 'NEOS', g: '', color: '#222222', order: 2 };
   T.brackets.b = { name: '決勝', fmt: 'place' };
   T.matches.f = { k: 'b', b: 'b', no: 1, h: `T:${b2}`, a: '', ref: 'S:A1' };
   put(s, 'A1', 'new');
   put(s, 'B2', 'x');
-  const r = arrangeTeams(T, s, { new: { name: 'NEOS', color: '#222222' }, rest: { name: '控え', color: '#333333' } }), X = change(T, r.patch);
+  const r = arrangeTeams(T, s), X = change(T, r.patch);
   sound(X);
-  assert.deepEqual([r.lost, X.teams[a1].name, X.teams[b2], X.teams.rest.g], [0, 'NEOS', undefined, '']);
+  assert.deepEqual([r.lost, X.teams[a1], X.teams[b2]], [0, undefined, undefined]);
   assert.deepEqual(names(X), { A1: 'NEOS', A2: 'チームA2', A3: 'チームA3', B1: 'チームB1', B2: 'VEGA', B3: 'チームB3' });
   assert.deepEqual(places(X), places(T));
   assert.deepEqual([X.matches.f.h, X.matches.f.ref], ['T:x', 'S:A1']);
@@ -90,4 +91,57 @@ test('組み合わせ：枠で決めた審判は、予選では枠のまま、�
   s[0].now = b; s[1].now = a;
   const X = change(T, arrangeTeams(T, s).patch);
   assert.deepEqual([X.matches[g].ref, X.matches[f].ref], ['S:A1', `T:${a}`]);
+});
+
+// 画面の rows（置いたチームのid。空きは ''）
+const rowsOf = T => boardOf(T).groups.map(g => g.slots.map(s => s.now));
+const cup = n => ({ start: D, end: D, groups: {}, brackets: {}, matches: {}, teams: Object.fromEntries(Array.from({ length: n }, (_, i) => [`t${i}`, { name: `クラブ${i}`, g: '', color: '#112233', order: i }])) });
+
+test('1つの画面：チームだけのカップ戦に、グループと枠を作って置く', () => {
+  const T = cup(7), r = planBoard(T, [['t3', 't0', 't1', ''], ['t2', '', 't6']]), X = change(T, r.patch);
+  assert.deepEqual(L.groupLetters(X).map(g => [g.name, g.n]), [['Aグループ', 4], ['Bグループ', 3]]);
+  assert.deepEqual(names(X), { A1: 'クラブ3', A2: 'クラブ0', A3: 'クラブ1', A4: 'チームA4', B1: 'クラブ2', B2: 'チームB2', B3: 'クラブ6' });
+  assert.deepEqual([X.teams.t4.g, X.teams.t5.g, L.list(X.teams).length], ['', '', 9]);
+  // 置いたチームの分の仮の名前のチームは、作ってから消すのではなく、はじめから保存しない
+  assert.equal(Object.entries(r.patch).filter(([k, v]) => v === null).length, 0);
+});
+
+test('1つの画面：何も変えなければ、変更はない', () => {
+  for (const T of Object.values(TEST_TOURNAMENTS)) assert.deepEqual(change(T, planBoard(T, rowsOf(T)).patch), T);
+});
+
+test('1つの画面：枠を減らすと、いたチームは残り、その枠の対戦だけがなくなる', () => {
+  const T = structuredClone(TEST_TOURNAMENTS.quad), rows = rowsOf(T), out = rows[0].pop(), before = L.list(T.matches).filter(m => m.k === 'g').length;
+  const r = planBoard(T, rows), X = change(T, r.patch);
+  sound(X);
+  assert.deepEqual([X.teams[out].g, r.games, before - L.list(X.matches).filter(m => m.k === 'g').length], ['', 3, 3]);
+  assert.match(planBoard(T, rows.slice(0, 3)).error, /減らせません/);
+  // 対戦を作る前なら、グループごと減らせる
+  const Y = change(cup(4), planBoard(cup(4), [['t0', 't1'], ['t2', 't3']]).patch), Z = change(Y, planBoard(Y, [['t0', 't1', 't2']]).patch);
+  assert.deepEqual([L.list(Z.groups).length, Object.values(names(Z)), Z.teams.t3.g, L.list(Z.teams).length], [1, ['クラブ0', 'クラブ1', 'クラブ2'], '', 4]);
+});
+
+test('1つの画面：でたらめに置き直しても、画面のとおりになり、チームは減らず、対戦も崩れない', () => {
+  let seed = 7;
+  const rnd = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  for (let i = 0; i < 150; i++) {
+    const T = structuredClone(i % 3 ? TEST_TOURNAMENTS[i % 2 ? 'quad' : 'refre'] : change(cup(9), planBoard(cup(9), [['t0', 't1', ''], ['t2', '', 't4', 't5']]).patch));
+    for (const k of ['x', 'y']) T.teams[k] = { name: `追加${k}`, g: '', color: '#333333', order: 5 };
+    const real = Object.keys(boardOf(T).items), all = [...real].sort(() => rnd(3) - 1), old = rowsOf(T);
+    const rows = old.map(r => Array.from({ length: Math.max(2, r.length + rnd(3) - 1) }, () => (rnd(5) ? all.pop() : '') || ''));
+    const r = planBoard(T, rows), X = change(T, r.patch);
+    assert.deepEqual(rowsOf(X), rows);
+    assert.deepEqual(Object.keys(boardOf(X).items).sort(), real.sort());
+    for (const m of L.list(X.matches)) for (const ref of [m.h, m.a, m.ref || '']) if (ref.startsWith('T:')) assert.ok(X.teams[ref.slice(2)], ref);
+    for (const m of L.list(X.matches)) if (m.k === 'g') assert.ok([m.h, m.a].every(ref => X.teams[ref.slice(2)].g === m.g));
+    for (const [j, g] of L.list(X.groups).entries()) if (L.groupMatches(X, g.id).length) assert.ok(L.missingPairs(X, g.id).length === 0 || rows[j].length > old[j].length);
+  }
+});
+
+test('変更をまとめる：親と子が重ならず、続けて行ったときと同じになる', () => {
+  const T = { teams: { a: { name: 'A' }, b: { name: 'B', g: 'x' } } };
+  const a = { 'teams.n': { name: '仮', g: 'x' }, 'teams.m': { name: '仮2' }, 'teams.b.g': '' }, b = { 'teams.n.name': '本', 'teams.n.g': null, 'teams.m': null, 'teams.b': null, 'teams.a.name': 'Z' };
+  const p = joinPatches(T, a, b);
+  assert.deepEqual(p, { 'teams.n': { name: '本' }, 'teams.b': null, 'teams.a.name': 'Z' });
+  assert.deepEqual(change(T, p), applyPatch(applyPatch(T, a), b));
 });
