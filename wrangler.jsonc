@@ -1,0 +1,10 @@
+// Cloudflare Workers で公開するための設定。GitHub の main が変わるたびに、Cloudflare がこのとおりに公開する
+{
+  "name": "cup", // URLの先頭（https://cup.○○.workers.dev/）。Cloudflare の画面の Project name と同じにする
+  "compatibility_date": "2026-12-01",
+  // 公開するのは、画面に必要なファイルだけ。説明書やテストは公開しない
+  "build": { "command": "rm -rf dist && mkdir dist && cp -r *.html *.css *.png *.jpg js dist" },
+  "assets": { "directory": "./dist" },
+  "workers_dev": true,
+  "preview_urls": false // main 以外の試し用のURLは作らない
+}
