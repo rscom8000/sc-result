@@ -68,6 +68,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn.fill-danger { background: var(--red); border-color: var(--red); color: #fff; }
 .btn:disabled { opacity: .5; }
 .bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 20px; }
+/* 「チーム」の準備の順番（1〜4） */
+.steps { display: grid; grid-template-columns: repeat(4, 1fr); padding: 0; list-style: none; }
+.steps span { word-break: keep-all; }
+.steps .btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 100%; text-align: left; }
+.steps b { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border: 1px solid currentColor; border-radius: 50%; font-size: 14px; line-height: 1; }
+@media (max-width: 700px) {
+  .steps { grid-template-columns: 1fr 1fr; }
+  .steps .btn { justify-content: flex-start; }
+}
 .head-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin: 28px 0 10px; padding-left: 10px; border-left: 4px solid var(--sky); }
 .head-row:first-child { margin-top: 0; }
 

@@ -22,10 +22,6 @@ const ITEMS = {
 };
 const CUP = ['cup-info', 'poster', 'share'];
 
-// 次にやることを1つ選ぶ。acts は、いま画面にあるボタンの [data-act, 名前] の並び。なければ undefined
-// 予選を作る → 未定の試合を表に入れる → 足りない対戦を足す → 決勝を作る → 組み合わせを決める、の順に見る（組み直しは、次にやることではない）
-export const nextStep = acts => ['league', 'fill', 'robin', 'bracket', 'board'].map(act => acts.find(([a, name]) => a === act && !name.includes('組み直す'))).find(Boolean);
-
 function start() {
   const root = document.documentElement, main = document.getElementById('main');
   const el = (tag, className, html = '') => Object.assign(document.createElement(tag), { className, innerHTML: html });
@@ -62,7 +58,7 @@ function start() {
   }
 
   function finish() {
-    const games = !!document.querySelector('#tabs a[aria-current]:first-child'); // 「日程・結果」は、いちばん左のタブ
+    const games = !!document.querySelector('#tabs a[aria-current][href$="/games"]'); // 「日程・結果」のタブを開いているか
     const editing = games && !!document.querySelector('.head-actions'), filters = main.querySelector('.filters'), focus = document.activeElement?.id;
     root.classList.toggle('tools-on', games);
     root.classList.toggle('tools-edit', editing);
@@ -97,8 +93,8 @@ function start() {
     if (editing) {
       const seen = new Set();
       const sources = [...document.querySelectorAll('#main .bar [data-act], .head-actions [data-act], #foot [data-act]')].filter(b => !seen.has(b.dataset.act) && seen.add(b.dataset.act));
-      const next = nextStep(sources.map(b => [b.dataset.act, b.textContent.trim()]));
-      fillMenu(sources.filter(b => b.dataset.act !== next?.[0]), main.querySelector('.play-note:not(:has(.play-fmt, .play-rules))'), main.querySelector('.grid-help'));
+      const next = sources.find(b => b.classList.contains('main')); // 次にやることは、js/app.js が目立たせたボタン（決め方は js/plan.js の nextAct）
+      fillMenu(sources.filter(b => b !== next), main.querySelector('.play-note:not(:has(.play-fmt, .play-rules))'), main.querySelector('.grid-help'));
       const b = el('button', 'btn main', `${MENU}<span>メニュー</span>`);
       b.type = 'button';
       b.id = 'menu-open';
@@ -107,8 +103,8 @@ function start() {
       if (next) {
         const go = el('button', 'btn next', '<small>次にやること</small><span></span>');
         go.type = 'button';
-        go.dataset.act = next[0];
-        go.lastChild.textContent = next[1];
+        go.dataset.act = next.dataset.act;
+        go.lastChild.textContent = next.textContent.trim();
         row.append(go);
       }
     }

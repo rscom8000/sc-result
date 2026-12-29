@@ -18,13 +18,13 @@ import {
 test('cupPublicUrlは閲覧モードのハッシュルーティングURLを返す', () => {
   assert.equal(
     cupPublicUrl('c123abc'),
-    'https://rscom8000.github.io/sc-result/#v/c123abc/games'
+    'https://cup.refre-sc.workers.dev/#v/c123abc/games'
   );
   assert.equal(
-    cupPublicUrl('c123abc', 'https://rscom8000.github.io/sc-result'),
-    'https://rscom8000.github.io/sc-result/#v/c123abc/games'
+    cupPublicUrl('c123abc', 'https://cup.refre-sc.workers.dev'),
+    'https://cup.refre-sc.workers.dev/#v/c123abc/games'
   );
-  assert.equal(PUBLIC_BASE_URL, 'https://rscom8000.github.io/sc-result/');
+  assert.equal(PUBLIC_BASE_URL, 'https://cup.refre-sc.workers.dev/');
 });
 
 test('POSTER_SIZESはA4縦・A3縦の印刷比率とiOS Safari安全サイズを満たす', () => {

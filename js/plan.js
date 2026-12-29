@@ -2,6 +2,8 @@
 // 組んだ後のチームの移動・入れ替え、試合の移動の計算（画面や保存には触れない）
 
 import { MAX_COURTS, list, uid, played, isSet, isOut, toMin, toStr, cupDates, courtsOf, dayRows, blocksOf, planSlots, roundRobin, missingPairs, resolver, groupLetters, COLORS } from './logic.js';
+import { planTeamDeletion } from './remove.js';
+import { isTempName } from './suggest.js';
 
 export const DEFAULT_GAP = 5;   // 次の試合までの間（分）の初期値
 export const MAX_LEAGUES = 8;
@@ -42,6 +44,69 @@ export function timeOf(T, k) {
   return { n: ms.length, date: a.date, from: a.time, lastDate: z.date, last: z.time, end: toStr(Math.min(DAY - 1, toMin(z.time) + min)) };
 }
 
+// ---------- 準備の順番と、グループの枠 ----------
+
+// グループが決まっているか（どのグループにも、枠が2つ以上ある）
+export const groupsReady = T => groupLetters(T).length > 0 && groupLetters(T).every(g => g.n >= 2);
+// まだチームを置いていない枠（仮の名前のチーム）が、グループにあるか
+export const hasEmptySlot = T => list(T.teams).some(t => T.groups?.[t.g] && isTempName(t.name));
+
+// 次にやることを、画面の操作の名前（data-act）で返す。なければ ''
+// カップ戦の設定 → チームを追加 → グループを作る → 組み合わせを決める → 予選を作る → 決勝トーナメントを作る、の順
+// 置くチームが残っていない空きの枠は、ほかにやることがなくなるまで後回しにする（チームが決まるのを待っていることがある）
+export function nextAct(T) {
+  const teams = list(T.teams).filter(t => !isTempName(t.name)), ms = list(T.matches), empty = hasEmptySlot(T), cups = list(T.brackets).length > 0;
+  const league = ms.some(m => m.k === 'g'), fresh = !league && !cups; // fresh は、まだ予選も決勝も作っていない
+  if (!cupDates(T).length) return 'cup-info';
+  if (fresh && !groupsReady(T)) return teams.length < 2 ? 'add-team' : 'group';
+  if (empty && teams.some(t => !T.groups[t.g])) return 'board';
+  if (fresh) return 'league';
+  if (courtsOf(T).length && ms.some(m => !isOut(m) && !isSet(m))) return 'fill';
+  if (league && list(T.groups).some(g => missingPairs(T, g.id).length)) return 'robin';
+  if (!cups) return 'bracket';
+  return empty ? 'board' : '';
+}
+
+// グループと枠を、sizes（グループごとのチーム数）になるまで増やす。足りない枠は、仮の名前のチームで作る
+// 戻り値は { patch, groups, teams: 増やした後のデータ, added: 増えた枠の数 } または { error }
+function addSlots(T, sizes) {
+  const patch = {}, groups = { ...T.groups }, teams = { ...T.teams }, now = Date.now(), had = groupLetters(T);
+  const letters = had.map(g => g.letter), kind = had.some(g => g.name.endsWith('リーグ')) ? 'リーグ' : 'グループ'; // 登録済みのグループの呼び方に合わせる
+  let added = 0;
+  for (const [i, n] of sizes.entries()) {
+    let g = had[i];
+    if (!g) {
+      const letter = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(c => !letters.includes(c));
+      letters.push(letter);
+      g = { id: uid('g'), name: `${letter}${kind}`, letter, n: 0 };
+      groups[g.id] = patch[`groups.${g.id}`] = { name: g.name, order: now + i };
+    }
+    if (!(Number.isInteger(n) && n >= 2 && n <= MAX_TEAMS)) return { error: `「${g.name}」のチーム数は2〜${MAX_TEAMS}で入力してください` };
+    for (let k = g.n + 1; k <= n; k++, added++) {
+      const id = uid('t');
+      teams[id] = patch[`teams.${id}`] = { name: `チーム${g.letter}${k}`, g: g.id, color: COLORS[(list(T.teams).length + added) % COLORS.length], order: now + added };
+    }
+  }
+  return { patch, groups, teams, added };
+}
+
+// グループを作る・枠の数を変える。sizes はグループごとのチーム数。戻り値は { patch, added, cut: 減った枠の数, games: なくなる対戦の数 } または { error }（patch の null は「消す」）
+// 減らすのは、チームを置いていない枠だけ。グループの数は、対戦を作る前だけ減らせる
+export function planGroups(T, sizes) {
+  const cut = [], gone = {}, all = list(T.teams);
+  for (const [i, g] of groupLetters(T).entries()) {
+    const mine = all.filter(t => t.g === g.id), empty = mine.filter(t => isTempName(t.name)), here = mine.length - empty.length, n = sizes[i] ?? 0;
+    if (i >= sizes.length && list(T.matches).length) return { error: '対戦を作った後は、ここではグループの数を減らせません。「チーム」の「名前の変更・削除」で削除してください' };
+    if (here > n) return { error: `「${g.name}」には${here}チームいます。減らすときは、先に「組み合わせを決める」でチームを枠から外してください` };
+    if (i >= sizes.length) gone[g.id] = true;
+    if (mine.length > n) cut.push(...empty.slice(n - mine.length).map(t => t.id));
+  }
+  const del = planTeamDeletion(T, cut), rest = (map, out) => Object.fromEntries(Object.entries(map || {}).filter(([id]) => !out(id)));
+  const r = addSlots({ ...T, groups: rest(T.groups, id => gone[id]), teams: rest(T.teams, id => cut.includes(id)) }, sizes);
+  if (r.error) return r;
+  return { patch: { ...del.patch, ...Object.fromEntries(Object.keys(gone).map(id => [`groups.${id}`, null])), ...r.patch }, added: r.added, cut: cut.length, games: del.matches.length };
+}
+
 const badTime = ({ start, minutes, gap }) =>
   !/^([01]\d|2[0-3]):[0-5]\d$/.test(start || '') ? '開始時刻を入力してください'
   : !(minutes > 0) ? '試合形式を選んでください'
@@ -55,35 +120,22 @@ function backToBack(times, placed, ms) {
 }
 
 // 予選の日程を組む。戻り値は { patch, count, added, end, … } または { error }
-//   sizes:   リーグごとのチーム数。登録済みのリーグが先で、足りないリーグとチームは仮の名前で作る
+//   sizes:   グループごとのチーム数。省くと、いまのグループのまま。足りないグループと枠は、仮の名前で作る
 //   courts:  コートの数
 //   start:   毎日の開始時刻
 //   minutes: 1試合の分数 / gap: 次の試合までの間（分）
 //   until:   2日以上のときの、1日の終わり。入りきらない試合は次の日へ回す（最後の日には使わない）
 // 登録済みの予選の試合は、審判を残したまま時刻とコートだけを組み直す。結果が入っていれば組み直さない
-export function planLeague(T, { sizes, courts, start, minutes, gap, until }) {
+export function planLeague(T, { sizes = groupLetters(T).map(g => g.n), courts, start, minutes, gap, until }) {
   const bad = badTime({ start, minutes, gap });
   if (bad) return { error: bad };
   if (!(courts >= 1 && courts <= MAX_COURTS)) return { error: `コートは1〜${MAX_COURTS}面で決めてください` };
   if (leagueMatches(T).some(played)) return { error: '予選の結果が入っているため、組み直せません' };
-  const patch = {}, groups = { ...T.groups }, teams = { ...T.teams }, now = Date.now(), had = groupLetters(T);
-  const letters = had.map(g => g.letter);
-  let added = 0;
-  for (const [i, n] of sizes.entries()) {
-    let g = had[i];
-    if (!g) {
-      const letter = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(c => !letters.includes(c));
-      letters.push(letter);
-      g = { id: uid('g'), name: `${letter}リーグ`, letter, n: 0 };
-      groups[g.id] = patch[`groups.${g.id}`] = { name: g.name, order: now + i };
-    }
-    if (!(Number.isInteger(n) && n >= 2 && n <= MAX_TEAMS)) return { error: `「${g.name}」のチーム数は2〜${MAX_TEAMS}で入力してください` };
-    if (n < g.n) return { error: `「${g.name}」には${g.n}チーム登録されています。減らすときは、先に「チーム」で削除してください` };
-    for (let k = g.n + 1; k <= n; k++, added++) {
-      const id = uid('t');
-      teams[id] = patch[`teams.${id}`] = { name: `チーム${g.letter}${k}`, g: g.id, color: COLORS[(list(T.teams).length + added) % COLORS.length], order: now + added };
-    }
-  }
+  const over = groupLetters(T).find((g, i) => sizes[i] < g.n);
+  if (over) return { error: `「${over.name}」には${over.n}チーム登録されています。減らすときは、先に「チーム」で削除してください` };
+  const grown = addSlots(T, sizes);
+  if (grown.error) return grown;
+  const { patch, groups, teams, added } = grown;
   const names = courtNames(courtsOf(T), courts), cups = setMatches(T, 'b');
   const lost = cups.find(m => !names.includes(m.court));
   if (lost) return { error: `${lost.court}コートに決勝トーナメントの試合が入っています。先に別のコートへ移してください` };

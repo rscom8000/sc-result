@@ -1,6 +1,7 @@
 import qrcodegen from './vendor/qrcodegen.js';
 
-export const PUBLIC_BASE_URL = 'https://rscom8000.github.io/sc-result/';
+// 公開しているURL。QRポスターと「閲覧用URLをコピー」に使う。変えるときは、index.html の og:url などと README.md も直す
+export const PUBLIC_BASE_URL = 'https://cup.refre-sc.workers.dev/';
 
 // Canvas pixel dimensions stay under iOS Safari's 16.7MP (4096x4096) limit while keeping print-grade DPI.
 export const POSTER_SIZES = {
