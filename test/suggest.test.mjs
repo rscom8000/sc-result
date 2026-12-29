@@ -27,8 +27,7 @@ test('チーム名の候補：入力で始まる名前が先で、使ってい�
   assert.deepEqual(matchNames(names, 'fc', ['fc ちべった']), ['FCアビリスタ', '太田南FC']);
   assert.deepEqual(matchNames(names, 'NEOS'), []);
   assert.deepEqual(matchNames(names, 'neos'), ['NEOS']);
-  for (const none of ['・', 'ない名前']) assert.deepEqual(matchNames(names, none), []);
-  for (const blank of ['', ' ']) assert.deepEqual(matchNames(names, blank, ['ＮＥＯＳ']), ['太田南FC', 'FCチベッタ', 'FCアビリスタ']); // 空白なら、すべて出す
+  for (const none of ['', ' ', '・', 'ない名前']) assert.deepEqual(matchNames(names, none), []); // 空白なら、何も出さない
   assert.equal(matchNames(Array.from({ length: 20 }, (_, i) => `SC${i}`), 'sc').length, 20);
 });
 

@@ -1,7 +1,8 @@
-// これまでに登録したチーム名を、一覧で候補に出す。入力すると、その文字を含むものに絞る
+// チーム名を入力すると、これまでに登録したチーム名のうち、その文字を含むものを候補に出す
 //
 // 使い方: チーム名の入力欄（input か、1行に1チームの textarea）に data-suggest を付け、
 // 入力画面（dialog）に wireSuggest を1回だけつなぐ
+// 「チームを追加」の欄（textarea で、値が all でないもの）には、候補を出さない。同じ名前のチームのロゴを付けるため、過去のチームの読み込みだけをする
 
 const MAX = 200; // 一度に出す候補の数
 
@@ -67,10 +68,10 @@ export function pastNames(cups) {
   return [...seen.values()];
 }
 
-// 入力した文字（text）を含む名前を選ぶ。文字で始まる名前が先。空白なら、すべての名前。taken はもう使っている名前で、候補に出さない
+// 入力した文字（text）を含む名前を選ぶ。文字で始まる名前が先。空白なら、何も出さない。taken はもう使っている名前で、候補に出さない
 export function matchNames(names, text, taken = []) {
   const key = nameKey(text), used = new Set(taken.map(nameKey));
-  if (!key && text.trim()) return [];
+  if (!key) return [];
   const hits = names.filter(n => n !== text.trim() && !used.has(nameKey(n)) && nameKey(n).includes(key));
   return [...hits.filter(n => nameKey(n).startsWith(key)), ...hits.filter(n => !nameKey(n).startsWith(key))].slice(0, MAX);
 }
@@ -100,12 +101,13 @@ function lineBox(field, { from, to }) {
 
 // dialog の中の data-suggest が付いた入力欄に、候補を出す
 //   load():       過去のチーム名の並びを返す（Promise）。欄を選ぶたびに呼ぶ。登録したチーム名の控えは、ここで足す
-//   taken(field): もう登録してある名前の並び。同じ画面の別の欄や別の行に入力した名前は、書かなくても入る。一覧の最後に「登録済み」と出し、選べない
-// 空白の行を選ぶと、すべての名前が出る。候補を選ぶと、入力欄で 'suggest' のイベントが起きる
+//   taken(field): もう登録してある名前の並び。同じ画面の別の欄や別の行に入力した名前は、書かなくても入る。候補の最後に「登録済み」と出し、選べない
+// 欄を押しただけでは出さず、文字を入力したときだけ出す。候補を選ぶと、入力欄で 'suggest' のイベントが起きる
 export function wireSuggest(dialog, { load, taken }) {
   let loaded = [], failed = false, field = null, box = null, active = -1;
 
   const blank = () => { const { from, to } = lineAt(field.value, field.selectionStart); return !field.value.slice(from, to).trim(); };
+  const quiet = () => field.tagName === 'TEXTAREA' && field.dataset.suggest !== 'all'; // 候補を出さない欄か
   const options = () => [...box.querySelectorAll('[role=option]')];
   const hide = () => { box?.remove(); box = null; active = -1; field?.removeAttribute('aria-activedescendant'); };
   const place = () => {
@@ -119,12 +121,12 @@ export function wireSuggest(dialog, { load, taken }) {
   };
   const show = () => {
     hide();
-    if (!field) return;
+    if (!field || quiet() || blank()) return;
     const { from, to } = lineAt(field.value, field.selectionStart);
     const others = [...dialog.querySelectorAll('[data-suggest]')].filter(x => !x.hidden).flatMap(x => (x === field ? `${x.value.slice(0, from)}\n${x.value.slice(to)}` : x.value).split('\n'));
     const names = pastNames([...keptCups(kept), { teams: Object.fromEntries(loaded.map((name, i) => [i, { name }])) }]), text = field.value.slice(from, to);
     const hits = matchNames(names, text, [...taken(field), ...others]), used = matchNames(names, text).filter(n => !hits.includes(n));
-    if (!hits.length && !used.length && !(failed && blank())) return;
+    if (!hits.length && !used.length && !failed) return;
     const button = (text, more) => Object.assign(document.createElement('button'), { type: 'button', tabIndex: -1, textContent: text, ...more });
     const items = document.createElement('div');
     items.setAttribute('role', 'listbox');
@@ -151,22 +153,19 @@ export function wireSuggest(dialog, { load, taken }) {
     const f = field;
     f.blur(); // 変換中の文字を先に確定させ、二重に入らないようにする
     const { from, to } = lineAt(f.value, f.selectionStart);
-    // 「チームを追加」のように行を増やしていく欄では、次の行へ進み、続けて選べるようにする
-    const more = f.tagName === 'TEXTAREA' && f.dataset.suggest !== 'all' && to === f.value.length;
-    f.setRangeText(more ? `${name}\n` : name, from, to, 'end');
+    f.setRangeText(name, from, to, 'end');
     f.focus();
     f.dispatchEvent(new Event('input', { bubbles: true }));
     hide();
     delete f.dataset.typed;
     f.dispatchEvent(new Event('suggest'));
-    if (f === field && blank()) show();
   };
 
   dialog.addEventListener('focusin', e => {
     if (!e.target.matches('[data-suggest]')) return;
     field = e.target;
     load().then(x => { loaded = x; failed = false; }, e => { failed = true; console.error(e); }).then(() => {
-      if (field && field === document.activeElement && (field.dataset.typed || blank())) show();
+      if (field && field === document.activeElement && field.dataset.typed) show();
     });
   });
   dialog.addEventListener('focusout', e => { if (e.target === field) { hide(); delete field.dataset.typed; field = null; } });
@@ -174,7 +173,6 @@ export function wireSuggest(dialog, { load, taken }) {
   // 候補を押したときに、入力欄からカーソルが外れないようにする。入力欄の別の場所を押したら閉じる
   dialog.addEventListener('mousedown', e => { if (box?.contains(e.target)) e.preventDefault(); else hide(); });
   dialog.addEventListener('click', e => {
-    if (e.target === field && !box && blank()) show();
     const b = box?.contains(e.target) && e.target.closest('button');
     if (b) b.id ? pick(b.textContent) : hide();
   });
