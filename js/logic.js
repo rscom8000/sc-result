@@ -735,7 +735,7 @@ const str = v => typeof v === 'string' ? v : typeof v === 'number' ? String(v) :
 const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi ? v : undefined;
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const each = (map, f) => Object.fromEntries(Object.entries(isObj(map) ? map : {}).filter(([, v]) => isObj(v)).map(([id, v]) => [id, f(v)]));
-const cupInfo = c => ({ name: str(c.name), start: isDate(str(c.start)) ? c.start : '', end: isDate(str(c.end)) ? c.end : '', venue: str(c.venue), category: str(c.category) });
+const cupInfo = c => ({ name: str(c.name), start: isDate(str(c.start)) ? c.start : '', end: isDate(str(c.end)) ? c.end : '', venue: str(c.venue), category: str(c.category), ...(c.hidden === true ? { hidden: true } : {}) }); // hidden は、非表示のカップ戦の印
 
 export const cleanIndex = items => each(items, cupInfo);
 

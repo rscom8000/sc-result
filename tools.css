@@ -1,4 +1,4 @@
-/* 前半は「日程・結果」の画面のボタン（js/tools.js）、最後は入力画面のチームロゴの登録欄
+/* 前半は「日程・結果」の画面のボタン（js/tools.js）、後半は入力画面のチームロゴの登録欄と、カップ戦一覧の「非表示」
    html の .tools-on は「日程・結果」を開いているあいだ、.tools-edit はその編集モード */
 .tools, .menu { --round: 999px; }
 .tools { display: none; }
@@ -55,3 +55,12 @@
 /* 組み合わせを決める画面：ロゴの欄と「置いていないチーム」を、いっしょに上に残す */
 .board .top { position: sticky; top: 0; z-index: 1; display: grid; gap: 6px; padding: 4px 0; background: var(--card); }
 .board .top .pool { position: static; max-height: 30dvh; }
+
+/* カップ戦一覧：カードの右に「非表示」（非表示のものは「表示に戻す」）と「削除」を縦に並べる。非表示のカップ戦は、下の欄を開くと出る */
+.cup-side { flex: none; align-self: center; display: grid; gap: 8px; width: 88px; }
+.cup-side button { width: 100%; padding-inline: 4px; }
+.cup-hide { min-height: 44px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font-size: 14px; font-weight: 700; cursor: pointer; }
+.cup-hide:hover { border-color: var(--sky); }
+.hidden-cups { margin-top: 24px; border-top: 1px solid var(--line); }
+.hidden-cups .cups a { border-style: dashed; opacity: .75; }
+@media print { .cup-hide { display: none; } }

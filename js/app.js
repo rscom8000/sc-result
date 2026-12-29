@@ -19,7 +19,7 @@ const color = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#7a8a82';
 const APP = 'リフレSC戦績表';
 const TABS = [['games', '日程・結果'], ['league', '順位表'], ['cup', 'トーナメント'], ['final', '最終順位'], ['teams', 'チーム']];
 
-const S = { index: null, T: undefined, tid: null, tab: 'games', auth: { user: null, admin: false, owner: false }, ready: false, access: null, date: null, stage: '', team: '', moving: null, sync: {}, error: '' };
+const S = { index: null, T: undefined, tid: null, tab: 'games', auth: { user: null, admin: false, owner: false }, ready: false, access: null, date: null, stage: '', team: '', moving: null, sync: {}, error: '', closed: false };
 let store, stop = () => {};
 // 閲覧モード（#v/...）では、ログインしていても編集操作とポスター作成を出さない
 let viewMode = parseRoute(location.hash).view;
@@ -262,19 +262,30 @@ function home() {
   if (!S.ready) return '<p class="empty">読み込んでいます…</p>';
   // これまでのカップ戦の一覧は、編集モードの編集者にだけ出す
   if (!canEdit()) return `<p class="empty">カップ戦の一覧は、編集者だけが見られます。<br>${S.auth.admin ? '右上の「編集」を押すと表示します。' : '結果を見るときは、案内されたURLかQRコードから開いてください。'}</p>`;
-  const cups = Object.entries(S.index || {}).sort((a, b) => (b[1].start || '').localeCompare(a[1].start || ''));
+  const all = Object.entries(S.index || {}).sort((a, b) => (b[1].start || '').localeCompare(a[1].start || '')), cups = all.filter(([, c]) => !c.hidden), hidden = all.filter(([, c]) => c.hidden);
+  // カップ戦1つ分。「削除」の上に「非表示」（非表示のものは「表示に戻す」）を置く
+  const card = ([id, c]) => `<li><a href="${esc(routeHash(false, id, 'games'))}"><strong>${esc(c.name)}</strong><span class="sub">${esc(meta(c))}</span></a><div class="cup-side">
+    ${c.hidden ? `<button class="cup-hide" data-act="cup-show" data-id="${esc(id)}" aria-label="「${esc(c.name)}」を表示に戻す">表示に戻す</button>` : `<button class="cup-hide" data-act="cup-hide" data-id="${esc(id)}" aria-label="「${esc(c.name)}」を非表示にする">非表示</button>`}
+    <button class="cup-del" data-act="cup-del" data-id="${esc(id)}" aria-label="「${esc(c.name)}」を削除">削除</button></div></li>`;
   const swap = store?.mode === 'firebase' && S.index && planSampleReplacement(S.index).show;
   const asks = S.access?.requests.length;
   return `<div class="bar"><button class="btn main" data-act="cup-info" data-id="new">カップ戦を追加</button>${S.auth.owner ? `<button class="btn" data-act="people">編集できる人${asks ? `（申請${asks}件）` : ''}</button>` : ''}</div>
     ${swap ? '<div class="bar"><button class="btn" data-act="swap-testdata">見本をテストデータに入れ替える</button></div>' : ''}
     ${S.index === null ? '<p class="empty">読み込んでいます…</p>' : cups.length
-      ? `<ul class="cups">${cups.map(([id, c]) => `<li><a href="${esc(routeHash(false, id, 'games'))}"><strong>${esc(c.name)}</strong><span class="sub">${esc(meta(c))}</span></a><button class="cup-del" data-act="cup-del" data-id="${esc(id)}" aria-label="「${esc(c.name)}」を削除">削除</button></li>`).join('')}</ul>`
-      : '<p class="empty">まだカップ戦がありません。</p>'}`;
+      ? `<ul class="cups">${cups.map(card).join('')}</ul>`
+      : `<p class="empty">${hidden.length ? '表示しているカップ戦はありません。' : 'まだカップ戦がありません。'}</p>`}
+    ${hidden.length ? `<details class="hidden-cups" id="hidden-cups"${$('hidden-cups')?.open ? ' open' : ''}><summary>非表示のカップ戦（${hidden.length}件）</summary><div><p class="sub">データは残っています。閲覧モードと、ログインしていない人には表示されません。</p><ul class="cups">${hidden.map(card).join('')}</ul></div></details>` : ''}`;
+}
+function setHidden(id, hidden) {
+  const c = S.index?.[id];
+  if (!canEdit() || !c) return;
+  commit(store.update(id, { hidden }, { ...c, hidden }), hidden ? `「${c.name}」を非表示にしました。一覧の下の「非表示のカップ戦」から、いつでも戻せます` : `「${c.name}」を表示に戻しました`);
 }
 const meta = c => [c.start && day(c.start) + (c.end && c.end !== c.start ? `〜${day(c.end)}` : ''), c.venue, c.category].filter(Boolean).join(' / ');
 
 function render() {
-  const T = S.tid ? S.T : null, focus = document.activeElement?.id;
+  // 非表示のカップ戦は、編集モードの編集者にだけ出す
+  const closed = S.closed || (!!S.T?.hidden && !canEdit()), T = S.tid && !closed ? S.T : null, focus = document.activeElement?.id;
   // 絞り込んでいたチームやステージが削除されたら、絞り込みをやめる
   if (T && S.team && !T.teams[S.team]) S.team = '';
   if (T && S.stage && !T.groups[S.stage] && !T.brackets[S.stage]) S.stage = '';
@@ -286,7 +297,7 @@ function render() {
   document.documentElement.classList.toggle('logos', L.list(T?.teams).some(logoSrc));
   const headEl = $('head');
   headEl.className = S.tid ? '' : 'is-home';
-  const notices = `${store?.mode === 'demo' && !viewMode ? '<p class="notice">お試しモード：入力した内容はこの端末だけに保存され、ほかの人には見えません。</p>' : ''}${S.sync.pending ? '<p class="notice">まだ送信されていない変更があります。</p>' : ''}`;
+  const notices = `${store?.mode === 'demo' && !viewMode ? '<p class="notice">お試しモード：入力した内容はこの端末だけに保存され、ほかの人には見えません。</p>' : ''}${S.sync.pending ? '<p class="notice">まだ送信されていない変更があります。</p>' : ''}${T?.hidden ? `<p class="notice">このカップ戦は非表示です。閲覧モードと、ログインしていない人には表示されません。<button class="link" style="color:inherit" data-act="cup-show" data-id="${esc(S.tid)}">表示に戻す</button></p>` : ''}`;
   // 編集者だけ、「閲覧｜編集」を押してモードを切り替えられる（同じカップ戦・同じタブのまま）。今のモードに色と✓が付く
   // 編集できない人が編集モードのURLを開いたときと、編集モードの一覧（閲覧モードにはない画面）では、何も表示しない
   const modeButton = (id, name) => `<button type="button" id="mode-${id}" data-act="switch-mode" data-id="${id}" aria-pressed="${(id === 'view') === viewMode}">${name}</button>`;
@@ -305,6 +316,7 @@ function render() {
   let body;
   if (S.error) body = `<p class="empty">${esc(S.error)}</p>`;
   else if (!S.tid) body = home();
+  else if (closed) body = !viewMode && !S.ready ? '<p class="empty">読み込んでいます…</p>' : `<p class="empty">このカップ戦は、現在表示していません。${S.auth.admin ? '<br>右上の「編集」を押すと、表示に戻せます。' : ''}</p>`;
   else if (S.T === undefined) body = '<p class="empty">読み込んでいます…</p>';
   else if (!T) body = '<p class="empty">このカップ戦は見つかりませんでした。削除された可能性があります。</p>';
   else body = views[S.tab](T, L.resolver(T));
@@ -1403,6 +1415,10 @@ const actions = {
     commit(store.remove(id), 'カップ戦を削除しました');
   },
 
+  // カップ戦を隠す・表示に戻す。印を付けるだけで、チームや試合のデータは変えない
+  'cup-hide': id => setHidden(id, true),
+  'cup-show': id => setHidden(id, false),
+
   // 公開中の見本カップ戦を、テスト用のカップ戦2件に入れ替える（編集モードでログインした編集者だけ）
   async 'swap-testdata'() {
     if (!canEdit() || store?.mode !== 'firebase' || !S.index) return;
@@ -1622,7 +1638,7 @@ function watchIndex() {
 }
 
 // 編集できない状態では、ボタンが表示されていなくても編集用の操作を実行しない
-const EDIT_ACTIONS = new Set(['people', 'allow', 'deny', 'revoke', 'match', 'slot', 'time', 'add-time', 'schedule', 'league', 'finals', 'fill', 'poster', 'cup-info', 'cup-del', 'swap-testdata', 'group', 'add-team', 'team', 'board', 'logos', 'move-cancel', 'robin', 'bracket', 'edit-bracket']);
+const EDIT_ACTIONS = new Set(['people', 'allow', 'deny', 'revoke', 'match', 'slot', 'time', 'add-time', 'schedule', 'league', 'finals', 'fill', 'poster', 'cup-info', 'cup-del', 'cup-hide', 'cup-show', 'swap-testdata', 'group', 'add-team', 'team', 'board', 'logos', 'move-cancel', 'robin', 'bracket', 'edit-bracket']);
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
@@ -1644,6 +1660,22 @@ function readCup(raw) {
   return T;
 }
 
+// 開いているカップ戦を読む。非表示のカップ戦は、firestore.rules で編集者だけが読めるので、断られたら非表示とみなす
+function watchCup() {
+  stop();
+  S.closed = false;
+  stop = store.onTournament(S.tid, (T, sync) => {
+    S.T = readCup(T);
+    S.sync = sync;
+    render();
+    if (!S.T?.hidden || canEdit()) needLogos(L.list(S.T?.teams).map(t => t.logo), render);
+  }, e => {
+    if (e.code !== 'permission-denied') return fail(e);
+    Object.assign(S, { T: undefined, closed: true });
+    render();
+  });
+}
+
 function route() {
   const { view, tid, tab } = parseRoute(location.hash);
   if (view !== viewMode) { viewMode = view; $('dlg').close(); $('ask').close(); }
@@ -1654,13 +1686,8 @@ function route() {
     past = null;
     $('dlg').close();
     for (const id of Object.keys(images)) if (!images[id]) delete images[id]; // 読めなかったロゴは、もう一度読んでみる
-    Object.assign(S, { tid: tid || null, T: undefined, date: null, stage: '', team: '', moving: null, sync: {}, error: '' });
-    if (S.tid) stop = store.onTournament(S.tid, (T, sync) => {
-      S.T = readCup(T);
-      S.sync = sync;
-      render();
-      needLogos(L.list(S.T?.teams).map(t => t.logo), render);
-    }, fail);
+    Object.assign(S, { tid: tid || null, T: undefined, date: null, stage: '', team: '', moving: null, sync: {}, error: '', closed: false });
+    if (S.tid) watchCup();
   }
   render();
   scrollTo(0, 0);
@@ -1685,6 +1712,7 @@ try {
     past = null;
     watchAccess();
     watchIndex();
+    if (S.closed) watchCup(); // ログインすると読めることがある
     // ログアウトなどで編集できなくなったら、開いているQRポスターを閉じる
     if (!canEdit() && $('dlg').open && $('dlg').classList.contains('poster-dlg')) $('dlg').close();
     if (a.error) toast('ログイン状態を確認できませんでした。電波の状態を確認してください');

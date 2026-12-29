@@ -23,7 +23,8 @@ export function memberKey(text) {
   return /^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(s) ? s : '';
 }
 
-const pick = ({ name, start, end, venue, category }) => ({ name, start, end, venue, category });
+// 一覧に書く内容。hidden（非表示の印）は、変えるときだけ書く
+const pick = ({ name, start, end, venue, category, hidden }) => ({ name, start, end, venue, category, ...(typeof hidden === 'boolean' ? { hidden } : {}) });
 
 // カップ戦 cups にあるチーム名のうち、控え names にまだないもの。なければ null
 function missing(cups, names) {

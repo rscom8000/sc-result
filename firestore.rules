@@ -37,8 +37,9 @@ service cloud.firestore {
       allow get: if isOwner();
     }
     // カップ戦1つ分。URLを知っている人は、そのカップ戦だけを見られる（一覧は取れない）
+    // 非表示（hidden が true）のカップ戦は、編集者だけが見られる
     match /tournaments/{id} {
-      allow get: if true;
+      allow get: if resource == null || resource.data.get('hidden', false) != true || isEditor();
       allow list, write: if isEditor();
     }
 
