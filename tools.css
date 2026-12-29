@@ -1,4 +1,5 @@
-/* 「日程・結果」の画面のボタン（js/tools.js）。html の .tools-on は「日程・結果」を開いているあいだ、.tools-edit はその編集モード */
+/* 前半は「日程・結果」の画面のボタン（js/tools.js）、最後は入力画面のチームロゴの登録欄
+   html の .tools-on は「日程・結果」を開いているあいだ、.tools-edit はその編集モード */
 .tools, .menu { --round: 999px; }
 .tools { display: none; }
 @media screen {
@@ -41,3 +42,16 @@
   .menu .items button { grid-template-columns: 22px 1fr; gap: 6px; padding-inline: 7px; font-size: 13px; }
 }
 @keyframes menu-up { from { transform: translateY(40px); opacity: .3; } }
+
+/* 入力画面の「チームロゴの登録」の欄（js/app.js の logoRow）。.small は対戦の欄の下に出す低い欄、.none はチームがまだないとき */
+.logo-row .btn { padding-inline: 12px; }
+.logo-row.none { grid-template-columns: 1fr auto; }
+.logo-row.none .logo-view { display: none; }
+.logo-row.none b { font-size: 13px; font-weight: 500; color: var(--sub); }
+.logo-row.none .btn { opacity: .45; }
+.logo-row.small { grid-template-columns: 28px 1fr auto; min-height: 0; margin: -8px 0 2px; }
+.logo-row.small b { display: none; }
+.logo-row.small .btn { min-height: 36px; padding-block: 4px; font-size: 13px; }
+/* 組み合わせを決める画面：ロゴの欄と「置いていないチーム」を、いっしょに上に残す */
+.board .top { position: sticky; top: 0; z-index: 1; display: grid; gap: 6px; padding: 4px 0; background: var(--card); }
+.board .top .pool { position: static; max-height: 30dvh; }

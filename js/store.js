@@ -1,7 +1,7 @@
 // データの読み書き。設定があればFirebase、なければこの端末の中だけに保存する（お試しモード）
 //
 //   tournaments/{id}  大会1つ分のデータをまとめた1件（読み取り回数を減らすため）
-//   meta/index        大会一覧（items）と、候補に出すチーム名（names は登録した名前の控え、past は削除した大会の分）。編集者だけが読める
+//   meta/index        大会一覧（items）と、チーム名の控え（names は登録した名前、past は削除した大会の分。ロゴを自動で付けるために使う）。編集者だけが読める
 //   meta/admin        編集できる人だけが読める場所。読めるかどうかで編集できるかを判定する
 //   meta/owner        管理者だけが読める場所。読めるかどうかで管理者かを判定する
 //   logos/{id}        チームのロゴの画像1枚（data に文字列で入れる）。同じidの中身は変わらない
@@ -12,7 +12,7 @@
 
 import { firebaseConfig } from './firebase-config.js';
 import { TEST_TOURNAMENTS } from './testdata.js';
-import { keepTeams, changedNames, toKeep, keptCups, setKept } from './suggest.js';
+import { keepTeams, changedNames, toKeep, keptCups } from './suggest.js';
 
 export const DEL = Symbol('delete');
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/';
@@ -46,9 +46,8 @@ function demoStore() {
   const index = () => Object.fromEntries(Object.entries(db).map(([id, t]) => [id, pick(t)]));
   const save = async () => {
     try { for (const [key, v] of [[KEY, db], [LOGOS, logos], [PAST, past], [NAMES, names]]) localStorage.setItem(key, JSON.stringify(v)); } catch { /* 同上 */ }
-    setKept(names); tellIndex(); tellDoc();
+    tellIndex(); tellDoc();
   };
-  setKept(names);
   return {
     mode: 'demo',
     onAuth: cb => cb({ user: null, admin: true, owner: false }),
@@ -150,7 +149,6 @@ async function firebaseStore(config) {
     onIndex(cb, fail) {
       return F.onSnapshot(indexRef, s => {
         if (!s.exists() && s.metadata.fromCache) return;
-        setKept(s.data()?.names);
         cb(s.data()?.items || {});
       }, fail);
     },
@@ -161,7 +159,7 @@ async function firebaseStore(config) {
         cb(s.exists() ? s.data() : null, { pending: s.metadata.hasPendingWrites, offline: s.metadata.fromCache });
       }, fail);
     },
-    // すべてのカップ戦のデータと、控えたチーム名（編集者だけが読める）。過去のチーム名を候補に出すために使う
+    // すべてのカップ戦のデータと、控えたチーム名（編集者だけが読める）。過去のチームのロゴを探すために使う
     // まだ控えていないチーム名があれば、ここで控える（足すだけで、ほかのデータは変えない）
     async allCups() {
       const [cups, index] = await Promise.all([F.getDocs(F.collection(db, 'tournaments')), F.getDoc(indexRef)]);
@@ -190,7 +188,7 @@ async function firebaseStore(config) {
       if (info || keep) b.set(indexRef, { ...(info ? { items: { [id]: pick(info) } } : {}), ...(keep ? { names } : {}) }, { merge: true });
       return b.commit();
     },
-    // カップ戦を削除する。チーム名は、候補に出せるように残す
+    // カップ戦を削除する。チーム名とロゴは、控えに残す
     async remove(id) {
       const kept = keepTeams((await F.getDoc(ref(id))).data());
       const b = F.writeBatch(db);

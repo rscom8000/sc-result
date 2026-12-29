@@ -22,30 +22,30 @@ export function teamSlots(T) {
 // 枠（S:A1 など）に、いま入っているチームのid。なければ ''
 const teamIn = (slots, ref) => (ref || '').startsWith('S:') && Object.keys(slots).find(id => slots[id] === ref.slice(2)) || '';
 
-// 審判の表示に使う { half, slot, name, id } の一覧。審判なしと不戦勝の試合は []
-// half は「前半」「後半」（当該のときだけ）、slot は枠、name はチーム名か入力した文字、id はチームのid（どれもなければ ''）
+// 審判の表示に使う { half, name, id } の一覧。審判なし、チームのいない枠、不戦勝の試合は []
+// half は「前半」「後半」（当該のときだけ）、name はチーム名か入力した文字、id はチームのid（どれもなければ ''）。枠の番号（A1 など）は出さない
 // R は logic.js の resolver(T)
 export function referees(T, R, m) {
-  const ref = m.ref || '', slots = teamSlots(T);
+  const ref = m.ref || '';
   const side = (k, half = '') => {
     const s = R.side(m[k]);
-    if (s.id) return { half, slot: s.from || slots[s.id] || '', name: s.label, id: s.id };
-    return { half, slot: '', name: s.label === '未定' ? `${k === 'h' ? '上' : '下'}のチーム` : s.label, id: '' };
+    if (s.id) return { half, name: s.label, id: s.id };
+    return { half, name: s.label === '未定' ? `${k === 'h' ? '上' : '下'}のチーム` : s.label, id: '' };
   };
   if (isOut(m)) return [];
   if (ref === BOTH) return [side('h', '前半'), side('a', '後半')];
   if (ref === 'M:h' || ref === 'M:a') return [side(ref.slice(2))];
-  const id = ref.startsWith('T:') ? ref.slice(2) : teamIn(slots, ref), t = T.teams?.[id];
-  const name = t ? t.name : refereeLabel(T, ref);
-  return name ? [{ half: '', slot: t && slots[id] || '', name, id: t ? id : '' }] : [];
+  const id = ref.startsWith('T:') ? ref.slice(2) : teamIn(teamSlots(T), ref), t = T.teams?.[id];
+  const name = t ? t.name : ref.startsWith('S:') ? '' : refereeLabel(T, ref);
+  return name ? [{ half: '', name, id: t ? id : '' }] : [];
 }
 
-// 審判の選択欄に出すチーム。[値, 表示] をグループの順に並べる。cur は登録済みの ref
+// 審判の選択欄に出すチーム。[値, チーム名] をグループの順に並べる。cur は登録済みの ref
 // 枠で登録済みのチームは値を枠のままにして、開いて保存しただけでは変わらないようにする
 export function refereeTeams(T, cur) {
   const slots = teamSlots(T), now = teamIn(slots, cur), teams = list(T.teams);
   return [...list(T.groups).flatMap(g => teams.filter(t => t.g === g.id)), ...teams.filter(t => !T.groups?.[t.g])]
-    .map(t => [t.id === now ? cur : `T:${t.id}`, `${slots[t.id] ? `${slots[t.id]} ` : ''}${t.name}`]);
+    .map(t => [t.id === now ? cur : `T:${t.id}`, t.name]);
 }
 
 // チームの移動・削除やグループの変更で枠がずれると、審判が別のチームに変わってしまう。

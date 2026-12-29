@@ -1,9 +1,10 @@
 import * as L from './logic.js';
 import { parseRoute, routeHash } from './logic.js';
 import { createStore, DEL, memberKey } from './store.js';
-import { DEFAULT_GAP, MAX_LEAGUES, MAX_TEAMS, playMinutes, roundUp, courtNames, timeOf, planLeague, planFinals, moveFinals, addLeague, swapTeams, moveTeam, moveMatch } from './plan.js';
+import { DEFAULT_GAP, MAX_LEAGUES, MAX_TEAMS, playMinutes, roundUp, courtNames, timeOf, planLeague, planFinals, moveFinals, addLeague, moveTeam, moveMatch } from './plan.js';
 import { BOTH, referees, refereeTeams, teamSlots, pinReferees } from './referee.js';
-import { pastNames, wireSuggest, isTempName, shownName, briefName, nameLines } from './suggest.js';
+import { sameTeams, planTeamDeletion } from './remove.js';
+import { nameKey, isTempName, shownName, briefName } from './suggest.js';
 import { boardOf, arrangeTeams, wireDrag } from './board.js';
 import { ownLogo, clubKey, withLogos, pastLogos, findLogo, addKnownLogos, isLogoData, readLogo, logoUrl } from './logo.js';
 import { TEST_TOURNAMENTS, planSampleReplacement } from './testdata.js';
@@ -43,13 +44,14 @@ function toast(text) {
   toast.t = setTimeout(() => { box.textContent = ''; box.hidePopover?.(); }, 3500);
 }
 
-// 電波が弱いと保存の完了を待ち続けるため、画面は先に進めて結果だけ知らせる
+// 電波が弱いと保存の完了を待ち続けるため、画面は先に進めて結果だけ知らせる。戻り値は、保存できたか（Promise）
 function commit(promise, ok, denied = '保存できませんでした。このアカウントには登録の権限がありません') {
   const slow = setTimeout(() => toast('電波が戻ると自動で送信されます'), 5000);
-  promise.then(() => { clearTimeout(slow); toast(ok); }, e => {
+  return promise.then(() => { clearTimeout(slow); toast(ok); return true; }, e => {
     clearTimeout(slow);
     console.error(e);
     toast(e.code === 'permission-denied' ? denied : '保存できませんでした。もう一度お試しください');
+    return false;
   });
 }
 // images は、一緒に登録するロゴの画像 { id: data }。新しいチームや変えた名前には、過去に登録したロゴを自動で付ける
@@ -92,7 +94,9 @@ const courtName = c => `${c}コート`;
 // ---------- チームの印（ロゴか、チームの色） ----------
 
 const images = {}; // ロゴのid → 画像のURL。読めなかったものと読み込み中のものは ''
-let past = null, loggedLogos = []; // 過去のカップ戦のチーム名（読み込み中の Promise）と、ロゴ [{ name, logo }]
+let past = null, loggedLogos = []; // 過去のカップ戦の読み込み（Promise）と、そのロゴ [{ name, logo }]
+// 過去のロゴを読む。最初にチーム名の入力欄を選んだときに読み、別のカップ戦へ移ったら読み直す
+const loadLogos = () => past ??= store.allCups().then(cups => { loggedLogos = pastLogos(cups); }).catch(e => { past = null; throw e; });
 const knownLogos = () => [...L.list(S.T?.teams).filter(t => t.logo), ...loggedLogos];
 // 使うロゴのURL。t は { name, logo }。なければ ''
 const logoSrc = t => images[t.logo] || ownLogo(t.name);
@@ -117,10 +121,10 @@ async function needLogos(ids, then) {
 
 // ---------- 試合カード ----------
 
-// 審判は「印 枠 チーム名」で出す。印は対戦の行と同じチームの色。当該なら、前半と後半を1行ずつ出す
+// 審判は「審判：チーム名」で出す。印は対戦の行と同じチームの色。当該なら、前半と後半を1行ずつ出す。チームが決まっていなければ出さない
 function refereeLine(m, R) {
-  const rows = referees(S.T, R, m).map(r => `<span>${r.half ? `${r.half} ` : ''}${r.id ? `${badge(S.T.teams[r.id])} ` : ''}${r.slot ? `${esc(r.slot)} ` : ''}<b>${esc(shownName(r.name))}</b></span>`);
-  return rows.length ? `<div class="ref"><span>審判</span><div>${rows.join('')}</div></div>` : '';
+  const rows = referees(S.T, R, m).filter(r => shownName(r.name)).map(r => `<span>${r.half ? `${r.half} ` : ''}${r.id ? `${badge(S.T.teams[r.id])} ` : ''}<b>${esc(r.name)}</b></span>`);
+  return rows.length ? `<div class="ref"><span>審判：</span><div>${rows.join('')}</div></div>` : '';
 }
 
 function matchCard(m, R, { where = true, dim = false } = {}) {
@@ -247,7 +251,7 @@ const views = {
     const block = (name, ts, g) => `<div class="head-row"><h2>${esc(name)}</h2>${admin && g ? `<button class="link" data-act="group" data-id="${esc(g)}">名前の変更・削除</button>` : ''}</div>
       ${ts.length ? `<ul class="teams">${ts.map(t => `<li><button data-act="${admin ? 'team' : 'team-games'}" data-id="${esc(t.id)}"${isTempName(t.name) ? ` aria-label="${esc(briefName(t.name))} 未登録"` : ''}>${badge(t)}<span>${esc(shownName(t.name))}</span><span class="sub">${admin ? '編集' : '試合を見る'}</span></button></li>`).join('')}</ul>` : '<p class="sub">チームが登録されていません。</p>'}`;
     const rest = teams.filter(t => !T.groups?.[t.g]);
-    return (admin ? `<div class="bar"><button class="btn${hasEmptySlot(T) ? ' main' : ''}" data-act="board">組み合わせを決める</button><button class="btn${hasEmptySlot(T) ? '' : ' main'}" data-act="add-teams">チームを追加</button>` + '<button class="btn" data-act="group">グループを作る</button>' + (teams.length ? '<button class="btn" data-act="team-names">チーム名をまとめて変更</button><button class="btn" data-act="team-move">チームの移動・入れ替え</button><button class="btn" data-act="logos">ロゴの登録</button>' : '') + '<button class="btn" data-act="cup-info">カップ戦の設定</button></div>' : '')
+    return (admin ? `<div class="bar"><button class="btn${hasEmptySlot(T) ? ' main' : ''}" data-act="board">組み合わせを決める</button><button class="btn${hasEmptySlot(T) ? '' : ' main'}" data-act="add-team">チームを追加</button>` + '<button class="btn" data-act="group">グループを作る</button>' + (teams.length ? '<button class="btn" data-act="logos">チームロゴの登録</button>' : '') + '<button class="btn" data-act="cup-info">カップ戦の設定</button></div>' : '')
       + groups.map(g => block(g.name, teams.filter(t => t.g === g.id), g.id)).join('')
       + (rest.length ? block('グループなし', rest) : '')
       + (teams.length || groups.length ? '' : '<p class="empty">まだチームがありません。</p>');
@@ -271,6 +275,9 @@ const meta = c => [c.start && day(c.start) + (c.end && c.end !== c.start ? `〜$
 
 function render() {
   const T = S.tid ? S.T : null, focus = document.activeElement?.id;
+  // 絞り込んでいたチームやステージが削除されたら、絞り込みをやめる
+  if (T && S.team && !T.teams[S.team]) S.team = '';
+  if (T && S.stage && !T.groups[S.stage] && !T.brackets[S.stage]) S.stage = '';
   const keep = Object.fromEntries([...document.querySelectorAll('[data-keep]')].map(e => [e.dataset.keep, e.scrollLeft]));
   const { user } = S.auth;
   const admin = canEdit();
@@ -380,7 +387,6 @@ function playNote(play, rules) {
 
 // ---------- 入力画面 ----------
 
-const teamRefs = ref => id => ref === `T:${id}`;
 // ある条件に合うチームを含むトーナメント枠を「未定」へ戻す変更を作る
 function clearRefs(test, skip = {}) {
   const p = {};
@@ -410,19 +416,20 @@ function refOptions(cur, m) {
 // 選択欄。最後の「新しく入力する」を選ぶと、すぐ下に入力欄が出る
 const pickOrType = (text, name, options, more, attrs = '', value = '') => `<label>${text}<select id="f-${name}" name="${name}" data-new="f-${name}-new">${options}${more}</select>
   <input id="f-${name}-new" name="${name}-new" class="new-text" value="${esc(value)}" ${attrs} hidden></label>`;
-const teamField = (text, name, options) => pickOrType(text, name, options, opt(NEW, '＋ 新しいチーム名を入力…'), 'maxlength="40" placeholder="チーム名" aria-label="新しいチーム名" autocomplete="off" data-suggest');
+const teamField = (text, name, options) => pickOrType(text, name, options, opt(NEW, '＋ 新しいチーム名を入力…'), 'maxlength="40" placeholder="チーム名" aria-label="新しいチーム名" autocomplete="off" data-name') + logoRow(name, 'small');
+// 対戦の欄で選んでいる（入力している）チームの、ロゴの登録欄。names は欄の名前の並び
+const sideLogos = (f, names, R) => wireLogos(f, names.map(name => ({ key: name, team() {
+  if (f[name].value === NEW) return newTeam(`new-${name}`, f[`${name}-new`].value);
+  const { id } = R.side(f[name].value), t = S.T.teams[id];
+  return t && !isTempName(t.name) ? { ...t, id } : null;
+} })));
+// 新しく入力したチームのidの対応 { new-h: 登録したチームのid }。refs は { 欄の名前: 対戦の値 }
+const newIds = refs => Object.fromEntries(Object.entries(refs).filter(([, v]) => v?.startsWith('T:')).map(([name, v]) => [`new-${name}`, v.slice(2)]));
 function wireNew(f) {
   const sync = () => { for (const s of f.querySelectorAll('[data-new]')) $(s.dataset.new).hidden = s.value !== NEW; };
   f.addEventListener('change', e => { sync(); if (e.target.value === NEW) $(e.target.dataset.new)?.focus(); });
   sync();
 }
-
-// チーム名の候補（過去のカップ戦で登録した名前と、テスト用のカップ戦2件の名前）。最初に入力欄を選んだときに読み、別のカップ戦へ移ったら読み直す
-wireSuggest($('dlg'), {
-  load: () => past ??= store.allCups().then(cups => { loggedLogos = pastLogos(cups); return pastNames([...cups, ...Object.values(TEST_TOURNAMENTS)]); }).catch(e => { past = null; throw e; }),
-  // このカップ戦に登録済みの名前は出さない。まとめて変更する画面では、消して入れ直せるように出す
-  taken: f => f.dataset.suggest === 'all' ? [] : [...L.list(S.T?.teams).map(t => t.name), ...[...$('dlg').querySelectorAll('[data-item]')].map(x => x.textContent.trim())],
-});
 
 // チームの欄を読む。新しいチーム名なら、登録する変更を p に足す（g はグループ。null はトーナメントで、どのグループの同名チームも使う）
 // 新しいチーム名が空なら null
@@ -430,10 +437,13 @@ function takeTeam(d, name, g, p) {
   if (d[name] !== NEW) return d[name] || '';
   const text = (d[`${name}-new`] || '').trim(), teams = L.list(S.T.teams);
   if (!text) return null;
-  const have = teams.find(t => t.name === text && (g === null || t.g === g));
+  const same = teams.filter(t => nameKey(t.name) === nameKey(text)), have = same.find(t => g === null || t.g === g);
   if (have) return `T:${have.id}`;
-  const added = Object.entries(p).filter(([k]) => k.startsWith('teams.')), same = added.find(([, v]) => v.name === text);
-  if (same) return `T:${same[0].slice(6)}`;
+  // グループなしで登録済みなら、二重に登録せず、そのチームをこのグループに入れる
+  const free = same.find(t => !S.T.groups[t.g]);
+  if (free) { p[`teams.${free.id}.g`] = g; return `T:${free.id}`; }
+  const added = Object.entries(p).filter(([k, v]) => k.startsWith('teams.') && v.name), twin = added.find(([, v]) => v.name === text);
+  if (twin) return `T:${twin[0].slice(6)}`;
   const id = L.uid('t'), n = teams.length + added.length;
   p[`teams.${id}`] = { name: text, g: g || '', color: L.COLORS[n % L.COLORS.length], order: Date.now() + n };
   return `T:${id}`;
@@ -446,7 +456,7 @@ function refereeField(cur) {
   const lost = cur.startsWith('S:') && !teams.some(([v]) => v === cur);
   return pickOrType('審判', 'ref', `${opt('', 'なし', cur)}
     <optgroup label="この試合のチーム">${opt('M:h', '上', cur)}${opt('M:a', '下', cur)}${opt(BOTH, BOTH_TEXT, cur)}</optgroup>
-    <optgroup label="チーム（枠とチーム名）">${lost ? opt(cur, `${cur.slice(2)}（チームなし）`, cur) : ''}${teams.map(([v, name]) => opt(v, briefName(name), cur)).join('')}</optgroup>`,
+    <optgroup label="チーム">${lost ? opt(cur, 'いまの設定（チームなし）', cur) : ''}${teams.map(([v, name]) => opt(v, briefName(name), cur)).join('')}</optgroup>`,
   opt(NEW, '自由入力…', typed ? NEW : ''), 'maxlength="30" placeholder="審判名など" aria-label="審判名"', typed ? cur : '') + '<p class="sub" id="ref-note" hidden></p>';
 }
 // 審判の「この試合のチーム」に、いま選んでいる対戦のチーム名を出す。names は [上, 下] を返す関数
@@ -522,10 +532,12 @@ function matchDialog(id) {
       if (problem) return problem;
     }
     for (const [k, v] of Object.entries(next)) if ((m[k] ?? '') !== (v ?? '')) p[`matches.${id}.${k}`] = v ?? DEL;
-    if (Object.keys(p).length) save(p);
+    const pics = logos.put(p, newIds({ h: th, a: ta }));
+    if (Object.keys(p).length) save(p, undefined, pics);
   }, L.played(m) ? '<button type="button" class="btn danger" id="undo">結果を取り消す</button>' : '');
 
   wireNew(f);
+  const logos = sideLogos(f, ['h', 'a'], R);
   wireSides(f, () => ['h', 'a'].map(name => pickedName(f, name, R)));
   const pk = () => { const x = f.querySelector('#pk'); if (x) x.hidden = !(f.hs.value !== '' && f.hs.value === f.as.value); };
   f.addEventListener('input', pk); pk();
@@ -571,12 +583,13 @@ function slotDialog(date, time, court) {
       ${rankFields({})}</div>
     ${refereeField('')}`, '入れる', d => {
     const p = {}, at = { date, time, court }, ref = takeReferee(d);
+    let pics; // 一緒に登録するロゴの画像
     // 登録済みの試合を、このマスへ移す
     const move = m => {
       const problem = L.slotProblem(T, R, { ...m, ...at });
       if (problem) return problem;
       for (const [key, v] of Object.entries({ ...at, ...(ref ? { ref } : {}) })) p[`matches.${m.id}.${key}`] = v;
-      save(p, '試合を入れました');
+      save(p, '試合を入れました', pics);
     };
     const picked = waiting.find(m => m.id === d.src);
     if (picked) return move(picked);
@@ -594,6 +607,7 @@ function slotDialog(date, time, court) {
       if (h === null || a === null) return '新しいチーム名を入力してください';
       if (!h || !a) return 'チームを選んでください';
       if (h === a) return '違うチームを選んでください';
+      pics = logos.put(p, newIds({ gh: h, ga: a }), ['gh', 'ga']);
       // 同じ対戦が未定で残っていれば、二重に作らずその試合を入れる
       const same = waiting.find(x => x.k === 'g' && x.g === g && [x.h, x.a].includes(h) && [x.h, x.a].includes(a));
       if (same) return move(same);
@@ -611,13 +625,15 @@ function slotDialog(date, time, court) {
       if ([h, a].includes('BYE')) return '表に入れる試合では、不戦勝は選べません';
       if (h && h === a) return '上と下に同じチーム（枠）は選べません';
       if (ranks.error) return ranks.error;
+      pics = logos.put(p, newIds({ bh: h, ba: a }), ['bh', 'ba']);
       const no = Math.max(0, ...L.bracketMatches(T, b).map(x => x.no ?? 0)) + 1;
       m = { k: 'b', b, no, rn: ranks.rn, h, a, ...(ranks.pw ? { pw: ranks.pw, pl: ranks.pl } : {}) };
     }
     const problem = L.slotProblem(T, R, { ...m, ...at });
     if (problem) return problem;
-    save({ ...p, [`matches.${L.uid('m')}`]: { ...m, ...at, ref } }, '試合を入れました');
+    save({ ...p, [`matches.${L.uid('m')}`]: { ...m, ...at, ref } }, '試合を入れました', pics);
   });
+  const logos = sideLogos(f, ['gh', 'ga', 'bh', 'ba'], R);
   const part = () => {
     for (const x of f.querySelectorAll('[data-part]')) x.hidden = x.dataset.part !== f.src.value;
     // 選択欄では長いチーム名が途中で切れるので、選んだ試合の対戦を下に全部出す
@@ -819,21 +835,12 @@ function finalsDialog() {
   first();
 }
 
-// ---------- チームの移動・入れ替え、試合の移動 ----------
+// ---------- チームのリーグ替え、試合の移動 ----------
 
-// チームの変更の内容を作る。how は 'swap'（to のチームと入れ替える）か 'move'（to のリーグへ移す。'' ならグループなし）
+// チームを to のリーグへ移す変更を作る（'' ならグループなし）
 // 戻り値は { patch: 保存用の変更, lines: 説明 [見出し, 内容] の並び, lost: 消える結果の数, done: 終わったときの文 }
-function teamChange(id, how, to) {
+function teamMove(id, to) {
   const T = S.T, name = x => briefName(T.teams[x].name), ms = L.list(T.matches);
-  if (how === 'swap') {
-    const r = swapTeams(T, id, to);
-    // 予選の審判は枠についたまま相手のチームになる。決勝の審判は、いまのチームのままにする
-    const pins = pinReferees(T, Object.fromEntries(ms.filter(m => m.k === 'g').map(m => [m.id, true])));
-    return { patch: withDel({ ...pins, ...r.patch }), lost: r.lost, done: `${name(id)} と ${name(to)} を入れ替えました`, lines: [
-      ['入れ替え', `${name(id)} ⇔ ${name(to)}`],
-      ['変わる試合', r.count ? `予選の${r.count}試合。時刻とコートはそのままで、チームと審判が入れ替わります` : 'なし'],
-      ...(r.lost ? [['消える結果', `${r.lost}試合分。時刻だけを変えるなら、試合を開いて「この試合を動かす・入れ替える」を使ってください`]] : [])] };
-  }
   const r = moveTeam(T, id, to), before = timeOf(T, 'g')?.end, gone = Object.keys(r.removed).length, old = T.teams[id].g;
   const ranked = ms.some(m => m.k === 'b' && [m.h, m.a].some(x => [old, to].filter(Boolean).some(g => x.startsWith(`G:${g}:`))));
   return { patch: withDel({ ...pinReferees(T, r.removed), ...r.patch }), lost: r.lost, done: `${name(id)} を移しました${r.rest ? `。${r.rest}試合は時刻が未定です` : ''}`, lines: [
@@ -844,32 +851,6 @@ function teamChange(id, how, to) {
     ...(ranked ? [['確認', '決勝トーナメントの組み合わせは変わりません。チーム数が変わるリーグの順位の枠を確かめてください']] : [])] };
 }
 
-function teamMoveDialog() {
-  const T = S.T, teams = refereeTeams(T, '').map(([v, name]) => [v.slice(2), briefName(name)]), groups = [...L.list(T.groups), { id: '', name: 'グループなし' }];
-  if (teams.length < 2) return toast('チームが2つ以上あるときに使えます');
-  const pick = (text, name, items, cur) => `<label>${text}<select id="f-${name}" name="${name}">${items.map(([v, n]) => opt(v, n, cur)).join('')}</select></label>`;
-  const f = openDialog('チームの移動・入れ替え', `${pick('動かすチーム', 'x', teams)}
-    ${pick('やり方', 'how', [['swap', 'ほかのチームと入れ替える'], ['move', '別のリーグへ移す']])}
-    <label data-how="swap">入れ替える相手<select id="f-y" name="y"></select></label><label data-how="move">移す先<select id="f-g" name="g"></select></label>
-    <div class="play-note" id="plan" aria-live="polite"></div>`, '保存', d => {
-    const c = teamChange(d.x, d.how, d.how === 'swap' ? d.y : d.g), go = () => save(c.patch, c.done);
-    if (!c.lost) return go();
-    ask(`入力済みの結果${c.lost}試合分が消えます。元には戻せません。`, '結果を消して変える').then(ok => ok && go());
-  });
-  const targets = () => {
-    const here = T.teams[f.x.value].g || '', to = groups.filter(x => x.id !== (T.groups[here] ? here : ''));
-    const y = f.y.value, g = to.some(x => x.id === f.g.value) && f.g.options.length ? f.g.value : to[0].id;
-    f.y.innerHTML = teams.filter(([v]) => v !== f.x.value).map(([v, n]) => opt(v, n, y)).join('');
-    f.g.innerHTML = to.map(x => opt(x.id, x.name, g)).join('');
-  };
-  const show = () => {
-    for (const x of f.querySelectorAll('[data-how]')) x.hidden = x.dataset.how !== f.how.value;
-    f.querySelector('#plan').innerHTML = planBox(teamChange(f.x.value, f.how.value, f.how.value === 'swap' ? f.y.value : f.g.value).lines);
-  };
-  f.addEventListener('change', e => { if (e.target === f.x) targets(); show(); });
-  targets(); show();
-}
-
 // 組み合わせを決める：チームを、リーグの枠（A1・A2…）に置く。保存するまでは、この画面の中だけで変わる
 function boardDialog() {
   const first = JSON.stringify(boardOf(S.T)), { groups, items } = JSON.parse(first), slots = groups.flatMap(g => g.slots), added = {};
@@ -878,25 +859,30 @@ function boardDialog() {
   // 新しく登録したチームには、保存したときに付くロゴを先に見せる
   const team = id => ({ ...items[id], logo: added[id] ? findLogo(knownLogos(), items[id].name) : S.T.teams[id]?.logo });
   // 最初の位置を入力欄の外にして、スマホで開いたときにキーボードが出ないようにする
-  const f = openDialog('組み合わせを決める', `<div class="add-item" tabindex="-1" autofocus>${field('チーム名を登録', 'new', '', 'maxlength="40" autocomplete="off" placeholder="チーム名" data-suggest')}<button class="btn" id="add">登録</button></div>
+  const f = openDialog('組み合わせを決める', `<div class="add-item" tabindex="-1" autofocus>${field('チーム名を登録', 'new', '', 'maxlength="40" autocomplete="off" placeholder="チーム名" data-name')}<button class="btn" id="add">登録</button></div>
     <p class="sub">${slots.length ? 'チームを押さえたまま動かして、枠に置きます。チームを押してから、枠を押しても置けます。' : '枠はまだありません。「日程・結果」の「予選を作る」でチーム数とリーグ数を決めると、A1・A2…の枠ができます。'}</p>
-    <div class="board"><div class="pool" data-drop=""></div><div class="leagues"></div></div>`, '保存', () => {
+    <div class="board"><div class="top">${logoRow('board')}<div class="pool" data-drop=""></div></div><div class="leagues"></div></div>`, '保存', () => {
     if (JSON.stringify(boardOf(S.T)) !== first) return 'ほかの端末でチームが変更されました。この画面を閉じて、もう一度開いてください';
     const r = arrangeTeams(S.T, slots, added), empty = slots.filter(s => !s.now).length;
-    const go = () => save(withDel(r.patch), `組み合わせを保存しました${empty ? `。空きの枠が${empty}つあります` : ''}`);
-    if (!Object.keys(r.patch).length) return;
+    // 仮の名前の枠に新しいチームを置いたときは、枠にいたチームの名前が変わるので、ロゴもそのチームに入れる
+    const p = withDel(r.patch), pics = logos.put(p, Object.fromEntries(slots.filter(s => added[s.now] && isTempName(S.T.teams[s.was].name)).map(s => [s.now, s.was])));
+    const go = () => save(p, `組み合わせを保存しました${empty ? `。空きの枠が${empty}つあります` : ''}`, pics);
+    if (!Object.keys(p).length) return;
     if (!r.lost) return go();
     ask(`相手が変わる試合があるため、入力済みの結果${r.lost}試合分が消えます。元には戻せません。`, '結果を消して保存').then(ok => { if (ok) { go(); $('dlg').close(); } });
     return ''; // 確かめているあいだは、この画面を開いたままにする
   });
   const box = f.querySelector('.board'), name = f.querySelector('#f-new'), err = f.querySelector('.err');
+  // ロゴの登録欄は、選んでいるチーム（なければ、入力しているチーム名）のもの
+  const logos = wireLogos(f, [{ key: 'board', hint: 'チームを押すと、ロゴを登録できます', team: () => held ? { ...team(held), id: held } : newTeam('new', name.value) }], () => draw());
   const draw = () => {
-    const item = id => `<button type="button" class="item" data-item="${esc(id)}" aria-pressed="${held === id}">${badge(team(id))}<span>${esc(items[id].name)}</span></button>`;
+    const item = id => `<button type="button" class="item" data-item="${esc(id)}" aria-pressed="${held === id}">${badge(logos.show({ ...team(id), id }))}<span>${esc(items[id].name)}</span></button>`;
     const rest = Object.keys(items).filter(id => !slotOf(id)), focus = box.contains(document.activeElement);
     box.querySelector('.pool').innerHTML = `<h3>置いていないチーム${rest.length ? `（${rest.length}）` : ''}</h3>${rest.map(item).join('') || `<p class="sub">${slots.some(s => s.now) ? 'ここへ戻すと、枠から外れます。' : 'チーム名を登録すると、ここに並びます。'}</p>`}
       ${added[held] ? '<button type="button" class="link" id="undo">選んだチームの登録をやめる</button>' : ''}`;
     box.querySelector('.leagues').innerHTML = groups.filter(g => g.slots.length).map(g => `<section><h3>${esc(g.name)}</h3>${g.slots.map(s => `<div class="place" data-drop="${slots.indexOf(s)}"><b>${esc(s.name)}</b>${s.now ? item(s.now) : `<button type="button" class="vacant" aria-label="${esc(s.name)} 空き">空き</button>`}</div>`).join('')}</section>`).join('');
     if (focus) box.querySelector(held ? '[aria-pressed=true]' : '[data-item], .vacant')?.focus({ preventScroll: true });
+    logos.draw();
   };
   // チームを枠（drop は枠の番号。'' は「置いていないチーム」）へ移す。先にいたチームとは、場所を入れ替える
   const put = (id, drop) => {
@@ -909,18 +895,18 @@ function boardDialog() {
     draw();
   };
   const register = () => {
-    const text = name.value.trim(), same = Object.keys(items).find(id => items[id].name === text);
+    const text = name.value.trim(), same = Object.keys(items).find(id => nameKey(items[id].name) === nameKey(text));
     err.textContent = same ? `「${text}」は、もう登録しています` : text ? '' : 'チーム名を入力してください';
     name.focus();
     if (same || !text) return;
     const id = L.uid('t');
     items[id] = added[id] = { name: text, color: L.COLORS[Object.keys(items).length % L.COLORS.length] };
     name.value = '';
+    logos.rename('new', id);
     draw();
     needLogos([team(id).logo], () => { if (f.isConnected) draw(); });
   };
   f.querySelector('#add').onclick = e => { e.preventDefault(); register(); }; // 入力欄で Enter を押したときも、ここに来る
-  name.addEventListener('suggest', register);
   wireDrag(box, {
     onDrop: put,
     onTap(el) {
@@ -940,7 +926,7 @@ function boardDialog() {
   // 保存していない変更があれば、閉じる前に確かめる
   const d = $('dlg'), end = new AbortController();
   const leave = async e => {
-    const { groups: g } = JSON.parse(first), changed = Object.keys(added).length || g.flatMap(x => x.slots).some((s, i) => s.now !== slots[i].now);
+    const { groups: g } = JSON.parse(first), changed = Object.keys(added).length || logos.changed() || g.flatMap(x => x.slots).some((s, i) => s.now !== slots[i].now);
     if (changed) {
       e.preventDefault();
       if (!await ask('置いた内容を保存せずに閉じます。', '保存せずに閉じる')) return;
@@ -955,69 +941,92 @@ function boardDialog() {
 
 // ---------- ロゴの登録 ----------
 
-// チーム1つ分の行。中身は wireLogos で入れる
-const logoRow = t => `<div class="logo-row" data-logo="${esc(t.id)}"><span class="logo-view"></span><div><b>${esc(briefName(t.name))}</b><button type="button" class="link" hidden>ロゴを外す</button></div>
-  <label class="btn">画像を選ぶ<input type="file" accept="image/*" aria-label="${esc(briefName(t.name))}のロゴの画像"></label></div>`;
-// 行を動かせるようにする。戻り値の関数は、保存する内容 { patch, images } を返す
-function wireLogos(f, teams) {
+// 1チーム分の登録欄。中身は wireLogos で入れる。key は欄の目印、size は 'small' なら低い欄
+const logoRow = (key, size = '') => `<div class="logo-row ${size}" data-logo="${esc(key)}"><span class="logo-view"></span><div><b></b><button type="button" class="link" hidden>ロゴを外す</button></div>
+  <label class="btn">チームロゴの登録<input type="file" accept="image/*"></label></div>`;
+// 入力している新しいチーム。同じ名前（か同じクラブ）のロゴがあれば、保存したときに付くロゴとして見せる。名前が空なら null
+const newTeam = (id, text) => text.trim() ? { id, name: text.trim(), logo: findLogo(knownLogos(), text) } : null;
+// 登録欄を動かせるようにする。rows は [{ key, team: 欄に出すチーム { id, name, logo } を返す関数（なければ null）, hint: チームがないときの文 }]。hint もなければ、欄を隠す
+// after は、ロゴを選んだり外したりした後に呼ぶ
+function wireLogos(f, rows, after = () => {}) {
   const picked = {}, err = f.querySelector('.err'); // picked は、選んだ画像 { id, data }。外したら null
-  const logo = t => t.id in picked ? picked[t.id]?.id || '' : t.logo || '';
+  const logo = t => t.id in picked ? picked[t.id]?.id || '' : t.logo || '', row = r => f.querySelector(`[data-logo="${CSS.escape(r.key)}"]`);
   const draw = () => {
-    for (const t of teams) {
-      const row = f.querySelector(`[data-logo="${CSS.escape(t.id)}"]`);
-      row.querySelector('.logo-view').innerHTML = badge({ ...t, logo: logo(t) });
-      row.querySelector('button').hidden = !logo(t);
+    if (!f.isConnected) return;
+    for (const r of rows) {
+      const box = row(r), t = r.team(), input = box.querySelector('input');
+      box.hidden = !t && !r.hint;
+      box.classList.toggle('none', !t);
+      box.querySelector('.logo-view').innerHTML = t ? badge({ ...t, logo: logo(t) }) : '';
+      box.querySelector('b').textContent = t ? briefName(t.name) : r.hint || '';
+      box.querySelector('.link').hidden = !t || !(S.T.teams[t.id] ? logo(t) : t.id in picked);
+      input.disabled = !t;
+      input.setAttribute('aria-label', t ? `${briefName(t.name)}のロゴの画像` : 'ロゴの画像');
+      if (t) needLogos([logo(t)], draw);
     }
   };
+  const rowOf = e => rows.find(r => r.key === e.target.closest('[data-logo]')?.dataset.logo);
   f.addEventListener('change', async e => {
-    const t = e.target.type === 'file' && teams.find(x => x.id === e.target.closest('[data-logo]').dataset.logo), file = t && e.target.files[0];
-    if (!file) return;
+    const t = e.target.type === 'file' && rowOf(e)?.team(), file = t && e.target.files[0];
+    if (!file) return draw();
     e.target.value = ''; // 同じ画像を続けて選べるようにする
     err.textContent = '';
     try {
       const pic = await readLogo(file);
       images[pic.id] ||= await logoUrl(pic.data);
-      // 「FCアビリスタ M」に入れたら、ロゴのない「FCアビリスタ H」にも入れる
-      const same = teams.filter(x => x !== t && !logo(x) && !ownLogo(x.name) && !(x.id in picked) && clubKey(x.name) === clubKey(t.name));
+      // 「FCアビリスタ M」に入れたら、同じ画面にある、ロゴのない「FCアビリスタ H」にも入れる
+      const same = rows.map(r => r.team()).filter(x => x && x.id !== t.id && !logo(x) && !ownLogo(x.name) && !(x.id in picked) && clubKey(x.name) === clubKey(t.name));
       for (const x of [t, ...same]) picked[x.id] = pic;
       if (same.length) toast(`${same.map(x => `「${x.name}」`).join('')}にも同じロゴを入れました`);
-      draw();
+      draw(); after();
     } catch (x) {
       console.error(x);
       err.textContent = '画像を読み込めませんでした。PNGかJPEGの画像を選んでください';
     }
   });
   f.addEventListener('click', e => {
-    const row = e.target.matches('.logo-row .link') && e.target.closest('[data-logo]');
-    if (row) { picked[row.dataset.logo] = null; draw(); }
+    const t = e.target.matches('.logo-row .link') && rowOf(e)?.team();
+    if (!t) return;
+    if (S.T.teams[t.id]) picked[t.id] = null; else delete picked[t.id];
+    draw(); after();
   });
+  f.addEventListener('input', draw);
+  // チーム名の入力欄を選んだら、過去のロゴを読む
+  const load = e => { if (e.target.matches?.('[data-name]')) loadLogos().then(draw, e => console.error(e)); };
+  f.addEventListener('focusin', load);
+  if (document.activeElement) load({ target: document.activeElement });
   draw();
-  return () => {
-    const changed = teams.filter(t => logo(t) !== (t.logo || ''));
-    return { patch: Object.fromEntries(changed.map(t => [`teams.${t.id}.logo`, logo(t) || DEL])), images: Object.fromEntries(changed.filter(logo).map(t => [picked[t.id].id, picked[t.id].data])) };
+  return {
+    draw,
+    show: t => ({ ...t, logo: logo(t) }),
+    changed: () => Object.keys(picked).length > 0,
+    rename(from, to) { if (from in picked) { picked[to] = picked[from]; delete picked[from]; } },
+    clear() { for (const id of Object.keys(picked)) delete picked[id]; },
+    // 選んだロゴを、保存する変更 p に足す。戻り値は一緒に登録する画像 { id: data }
+    // ids は、入力していた新しいチームなどの、登録するid { 画面でのid: 登録するid }。only があれば、その欄の新しいチームだけを見る
+    put(p, ids = {}, only) {
+      const out = {}, use = only && new Set(rows.filter(r => only.includes(r.key)).map(r => r.team()?.id));
+      for (const [key, pic] of Object.entries(picked)) {
+        const id = ids[key] || key, fresh = p[`teams.${id}`];
+        if ((use && !use.has(key)) || !(fresh?.name || S.T.teams[id])) continue;
+        if (fresh?.name) { if (pic) fresh.logo = pic.id; } else if ((pic?.id || '') !== (S.T.teams[id].logo || '')) p[`teams.${id}.logo`] = pic ? pic.id : DEL; else continue;
+        if (pic) out[pic.id] = pic.data;
+      }
+      return out;
+    },
   };
 }
 
 function logosDialog() {
   const teams = [...L.list(S.T.groups).map(g => g.id), null].flatMap(g => L.list(S.T.teams).filter(t => g ? t.g === g : !S.T.groups[t.g])).filter(t => !isTempName(t.name));
   if (!teams.length) return toast('先にチーム名を登録してください');
-  const f = openDialog('ロゴの登録', `<p class="sub">画像を選ぶと、まわりの余白を除いて小さくします。次のカップ戦で同じ名前のチームを登録すると、ロゴも自動で付きます。</p>
-    <div class="score">${teams.map(logoRow).join('')}</div>`, '保存', () => {
-    const r = result();
-    if (Object.keys(r.patch).length) save(r.patch, 'ロゴを保存しました', r.images);
+  const f = openDialog('チームロゴの登録', `<p class="sub">画像を選ぶと、まわりの余白を除いて小さくします。次のカップ戦で同じ名前のチームを登録すると、ロゴも自動で付きます。</p>
+    <div class="score">${teams.map(t => logoRow(t.id)).join('')}</div>`, '保存', () => {
+    const p = {}, pics = logos.put(p);
+    if (Object.keys(p).length) save(p, 'ロゴを保存しました', pics);
   });
-  const result = wireLogos(f, teams);
+  const logos = wireLogos(f, teams.map(t => ({ key: t.id, team: () => t })));
 }
-
-// 動かしている試合を、押したマス（{ date, time, court }）か試合（{ id }）の場所へ移す。移せなければ理由を出し、選び直せるようにする
-function moveTo(to) {
-  const r = moveMatch(S.T, S.moving, to);
-  if (r.error) return toast(r.error);
-  S.moving = null;
-  save(r.patch, r.other ? '2つの試合を入れ替えました' : '試合を動かしました');
-  render();
-}
-const restNote = n => n ? `（うち${n}試合は時刻・コートが未定）` : '';
 
 // ---------- 編集できる人（管理者だけ） ----------
 
@@ -1296,7 +1305,6 @@ const actions = {
   },
   slot: (_, b) => S.moving ? moveTo({ date: S.date, time: b.dataset.time, court: b.dataset.court }) : slotDialog(S.date, b.dataset.time, b.dataset.court),
   'move-cancel'() { S.moving = null; render(); },
-  'team-move': () => teamMoveDialog(),
   board: () => boardDialog(),
   logos: () => logosDialog(),
   time: id => timeDialog(S.date, id),
@@ -1380,7 +1388,7 @@ const actions = {
     }, isNew ? '' : '<button type="button" class="btn danger" id="del">カップ戦を削除</button>');
     wirePlayFields(f);
     if (!isNew) f.querySelector('#del').onclick = async () => {
-      if (!await ask(`「${S.T.name}」のチーム・試合・結果をすべて削除します。元には戻せません。チーム名は、次に入力するときの候補に残ります。`, 'カップ戦を削除する')) return;
+      if (!await ask(`「${S.T.name}」のチーム・試合・結果をすべて削除します。元には戻せません。チームのロゴは、次に同じ名前を登録したときのために残ります。`, 'カップ戦を削除する')) return;
       const tid = S.tid;
       $('dlg').close();
       location.hash = '';
@@ -1391,7 +1399,7 @@ const actions = {
   // カップ戦一覧からの削除。カップ戦の設定にある削除と同じ確認文を使う
   async 'cup-del'(id) {
     if (!canEdit() || !S.index?.[id]) return;
-    if (!await ask(`「${S.index[id].name}」のチーム・試合・結果をすべて削除します。元には戻せません。チーム名は、次に入力するときの候補に残ります。`, 'カップ戦を削除する')) return;
+    if (!await ask(`「${S.index[id].name}」のチーム・試合・結果をすべて削除します。元には戻せません。チームのロゴは、次に同じ名前を登録したときのために残ります。`, 'カップ戦を削除する')) return;
     commit(store.remove(id), 'カップ戦を削除しました');
   },
 
@@ -1415,67 +1423,64 @@ const actions = {
       save({ ...pinReferees(S.T), ...(g ? { [`groups.${id}.name`]: name } : { [`groups.${L.uid('g')}`]: { name, order: Date.now() } }) });
     }, g ? '<button type="button" class="btn danger" id="del">削除</button>' : '');
     if (g) f.querySelector('#del').onclick = async () => {
-      const plan = L.planGroupDeletion(S.T, id);
+      const plan = L.planGroupDeletion(S.T, id), r = planTeamDeletion(S.T, plan.teams), dropped = new Set(plan.matches);
+      // 決勝の枠や審判は、チームの削除と同じように片付ける（一緒に消す試合の分は除く）
+      const rest = Object.fromEntries(Object.entries(r.patch).filter(([k]) => { const [kind, m, key] = k.split('.'); return kind !== 'matches' || !key || !dropped.has(m); }));
       if (!await ask(`「${g.name}」を削除します。このグループの${plan.teams.length}チームと試合${plan.matches.length}件もすべて削除され、元には戻せません。`, '削除する')) return;
-      save(withDel(plan.patch), 'グループを削除しました');
+      save(withDel({ ...plan.patch, ...rest }), 'グループを削除しました');
       $('dlg').close();
     };
   },
 
-  'add-teams'() {
-    const gs = L.list(S.T.groups);
-    openDialog('チームを追加', `<label>チーム名（1行に1チーム）<textarea id="f-names" name="names" rows="6" data-suggest></textarea></label>
+  // 1チームずつ追加する。追加した後も画面を開いたままにして、続けて入力できるようにする
+  'add-team'() {
+    const gs = L.list(S.T.groups), done = [];
+    const f = openDialog('チームを追加', `${field('チーム名', 'name', '', 'maxlength="40" autocomplete="off" placeholder="チーム名" data-name')}
+      ${logoRow('new')}
       <label>グループ<select id="f-g" name="g">${gs.map(g => opt(g.id, g.name, gs[0].id)).join('')}${opt('', 'グループなし', gs[0]?.id)}</select></label>
-      ${gs.length ? '' : '<p class="sub">グループを先に作ると、ここで選べます。</p>'}`, '追加', d => {
-      const names = d.names.split('\n').map(s => s.trim().slice(0, 40)).filter(Boolean);
-      if (!names.length) return 'チーム名を入力してください';
-      const used = L.list(S.T.teams).length, now = Date.now(), p = {};
-      names.forEach((name, i) => { p[`teams.${L.uid('t')}`] = { name, g: d.g, color: L.COLORS[(used + i) % L.COLORS.length], order: now + i }; });
-      save(p, `${names.length}チームを追加しました${L.list(S.T.matches).some(m => m.k === 'g' && m.g === d.g) ? '。「日程・結果」の「足りない対戦を追加」で対戦を入れてください' : ''}`);
+      ${gs.length ? '' : '<p class="sub">グループを先に作ると、ここで選べます。</p>'}
+      <p class="sub" id="added" role="status"></p>`, '追加', d => {
+      const text = d.name.trim(), teams = L.list(S.T.teams), g = S.T.groups[d.g], p = {};
+      if (!text) return 'チーム名を入力してください';
+      if ([...teams.map(t => t.name), ...done].some(x => nameKey(x) === nameKey(text))) return `「${text}」は、もう登録しています`;
+      // リーグにチームの決まっていない枠があれば、その枠に入れる（予選の対戦と時刻は、そのまま使う）
+      const free = g && teams.find(t => t.g === d.g && isTempName(t.name)), id = free?.id || L.uid('t');
+      if (free) p[`teams.${id}.name`] = text;
+      else p[`teams.${id}`] = { name: text, g: d.g, color: L.COLORS[teams.length % L.COLORS.length], order: Date.now() };
+      const pics = logos.put(p, { new: id });
+      const saved = save(p, `「${text}」を追加しました${!free && L.list(S.T.matches).some(m => m.k === 'g' && m.g === d.g) ? '。「日程・結果」の「足りない対戦を追加」で対戦を入れてください' : ''}`, pics);
+      const show = () => { f.querySelector('#added').textContent = done.length ? `追加したチーム：${done.join('、')}` : ''; };
+      done.push(text);
+      show();
+      saved.then(ok => { if (!ok) { done.splice(done.indexOf(text), 1); show(); f.querySelector('.err').textContent = `「${text}」を追加できませんでした`; } });
+      name.value = '';
+      logos.clear(); logos.draw();
+      name.focus();
+      return ''; // 開いたままにする
     });
-  },
-
-  // 仮の名前で作ったチームなどの名前を、グループごとにまとめて直す
-  'team-names'() {
-    const gs = [...L.list(S.T.groups), { id: '', name: 'グループなし' }].map(g => ({ ...g, teams: L.list(S.T.teams).filter(t => g.id ? t.g === g.id : !S.T.groups[t.g]) })).filter(g => g.teams.length);
-    openDialog('チーム名をまとめて変更', `<p class="sub">1行に1チームです。行の順番が、いまのチームの順番（A1、A2…）に当たります。まだ決まっていない枠は、空白の行のままにできます。</p>
-      ${gs.map((g, i) => `<label>${esc(g.name)}（${g.teams.length}チーム）<textarea name="g${i}" rows="${g.teams.length}" data-suggest="all">\n${esc(g.teams.map(t => shownName(t.name)).join('\n').trimEnd())}</textarea></label>`).join('')}`, '保存', d => {
-      const p = {};
-      for (const [i, g] of gs.entries()) {
-        const names = nameLines(d[`g${i}`], g.teams.length);
-        if (!names) return `「${g.name}」は${g.teams.length}チームです。${g.teams.length}行までで入力してください`;
-        for (const [k, t] of g.teams.entries()) {
-          if (!names[k] && !isTempName(t.name)) return `「${g.name}」の${k + 1}行目（いまは「${t.name}」）が空白です。チーム名を入力してください`;
-          if (names[k] && names[k] !== t.name) p[`teams.${t.id}.name`] = names[k];
-        }
-      }
-      if (Object.keys(p).length) save(p, 'チーム名を保存しました');
-    });
+    const name = f.querySelector('#f-name'), logos = wireLogos(f, [{ key: 'new', hint: 'チーム名を入れると、ロゴを登録できます', team: () => newTeam('new', name.value) }]);
   },
 
   team(id) {
-    const t = S.T.teams[id], ref = teamRefs, mine = L.list(S.T.matches).filter(m => m.k === 'g' && [m.h, m.a].some(x => ref(x)(id)));
-    // チームの移動・削除で枠がずれても、ほかの試合の審判が別のチームに変わらないようにする
-    const pins = pinReferees(S.T, Object.fromEntries(mine.map(m => [m.id, true])));
-    const f = openDialog('チームの変更', `${field('チーム名', 'name', shownName(t.name), 'maxlength="40" required autocomplete="off" data-suggest')}
+    const t = S.T.teams[id], mine = L.list(S.T.matches).filter(m => m.k === 'g' && [m.h, m.a].includes(`T:${id}`));
+    const f = openDialog('チームの変更', `${field('チーム名', 'name', shownName(t.name), 'maxlength="40" required autocomplete="off" data-name')}
       <div class="two"><label>グループ<select id="f-g" name="g">${L.list(S.T.groups).map(g => opt(g.id, g.name, t.g)).join('')}${opt('', 'グループなし', t.g)}</select></label>${field('チームの色', 'color', color(t.color), 'type="color"')}</div>
-      <div class="score">${logoRow({ id, ...t })}</div>
-      ${mine.length ? '<p class="sub">グループを変えると、対戦も移した先のグループに合わせて作り直します。ほかのチームと場所を入れ替えるときは「チームの移動・入れ替え」を使ってください。</p>' : ''}`, '保存', d => {
+      ${logoRow(id)}
+      ${mine.length ? '<p class="sub">グループを変えると、対戦も移した先のグループに合わせて作り直します。ほかのチームと場所を入れ替えるときは「組み合わせを決める」を使ってください。</p>' : ''}`, '保存', d => {
       const name = d.name.trim() || (isTempName(t.name) ? t.name : ''); // 決まっていない枠は、空白のまま色などを変えられる
       if (!name) return 'チーム名を入力してください';
-      const { patch, images: pics } = result(), p = { [`teams.${id}.name`]: name, [`teams.${id}.color`]: d.color, ...patch };
+      const p = { [`teams.${id}.name`]: name, [`teams.${id}.color`]: d.color }, pics = logos.put(p);
       if (d.g === (t.g || '')) return void save(p, undefined, pics);
-      const c = teamChange(id, 'move', d.g), go = () => save({ ...p, ...c.patch }, c.done, pics);
+      const c = teamMove(id, d.g), go = () => save({ ...p, ...c.patch }, c.done, pics);
       if (!mine.length) return go();
       ask(c.lines.map(([k, text]) => `${k}：${text}`).join('。'), c.lost ? '結果を消して移す' : '移す', c.lost ? undefined : 'main').then(ok => ok && go());
     }, '<button type="button" class="btn danger" id="del">削除</button>');
-    const result = wireLogos(f, [{ id, ...t }]);
+    const logos = wireLogos(f, [{ key: id, team: () => ({ ...t, id }) }]);
     f.querySelector('#del').onclick = async () => {
-      if (!await ask(`「${briefName(t.name)}」を削除します。リーグ戦${mine.length}試合も削除され、元には戻せません。`, '削除する')) return;
-      // このチームが審判をする試合は、審判なしに戻す
-      const refs = Object.fromEntries(L.list(S.T.matches).map(m => [m, `matches.${m.id}.ref`])
-        .filter(([m, at]) => (pins[at] || m.ref) === `T:${id}` && !mine.some(x => x.id === m.id)).map(([, at]) => [at, DEL]));
-      save({ [`teams.${id}`]: DEL, ...drop(mine), ...clearRefs(r => r === `T:${id}`), ...pins, ...refs }, 'チームを削除しました');
+      const ids = sameTeams(S.T, id), r = planTeamDeletion(S.T, ids);
+      const more = [ids.length > 1 && `同じ名前で登録されている${ids.length}件をまとめて消します。`, r.matches.length && `リーグ戦${r.matches.length}試合も、結果と一緒に消えます。`, r.walkovers && `決勝トーナメントの終わった${r.walkovers}試合は、相手の不戦勝になります。`];
+      if (!await ask(`「${briefName(t.name)}」を、日程・順位表・トーナメント・最終順位のすべてから削除します。${more.filter(Boolean).join('')}元には戻せません。`, '削除する')) return;
+      save(withDel(r.patch), 'チームを削除しました');
       $('dlg').close();
     };
   },
@@ -1617,7 +1622,7 @@ function watchIndex() {
 }
 
 // 編集できない状態では、ボタンが表示されていなくても編集用の操作を実行しない
-const EDIT_ACTIONS = new Set(['people', 'allow', 'deny', 'revoke', 'match', 'slot', 'time', 'add-time', 'schedule', 'league', 'finals', 'fill', 'poster', 'cup-info', 'cup-del', 'swap-testdata', 'group', 'add-teams', 'team', 'team-names', 'team-move', 'board', 'logos', 'move-cancel', 'robin', 'bracket', 'edit-bracket']);
+const EDIT_ACTIONS = new Set(['people', 'allow', 'deny', 'revoke', 'match', 'slot', 'time', 'add-time', 'schedule', 'league', 'finals', 'fill', 'poster', 'cup-info', 'cup-del', 'swap-testdata', 'group', 'add-team', 'team', 'board', 'logos', 'move-cancel', 'robin', 'bracket', 'edit-bracket']);
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
