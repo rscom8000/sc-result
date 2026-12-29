@@ -132,10 +132,10 @@ function matchCard(m, R, { where = true, dim = false } = {}) {
   const b = m.k === 'b' ? S.T.brackets?.[m.b] : null;
   const round = !b ? '' : L.isPlace(b) ? (m.rn || '') : L.roundName(b.size, m.r, m.third);
   const info = where
-    ? `<span>${esc(label(m))}${b ? ` 試合${esc(m.no)}` : ''}${round ? ` ${esc(round)}` : ''}</span>${L.isSet(m) ? '' : `<span>${[m.date && day(m.date), m.time, m.court && courtName(m.court)].filter(Boolean).map(esc).join(' ')}</span>`}`
+    ? `<span>${esc(label(m))}${b ? ` 試合${esc(m.no)}` : ''}${round ? ` ${esc(round)}` : ''}</span>${L.isSet(m) ? `<span class="ct">${esc(courtName(m.court))}</span>` : `<span>${[m.date && day(m.date), m.time, m.court && courtName(m.court)].filter(Boolean).map(esc).join(' ')}</span>`}`
     : `<span>試合${esc(m.no)}</span><span>${m.date ? esc(day(m.date)) : ''} ${esc(m.time || '')}</span>`;
   const inner = `<div class="info">${info}</div>${side(h, 'h', m.hs, m.hp)}${side(a, 'a', m.as, m.ap)}${refereeLine(m, R)}`;
-  const cls = `match${dim ? ' dim' : ''}`;
+  const cls = `match${b ? ' ko' : ''}${dim ? ' dim' : ''}`; // ko は決勝トーナメントの試合
   return canEdit() ? `<button class="${cls}" data-act="match" data-id="${esc(m.id)}"${S.moving === m.id ? ' style="outline:3px solid var(--gold-deep)"' : ''}>${inner}</button>` : `<div class="${cls}">${inner}</div>`;
 }
 
@@ -178,9 +178,8 @@ const views = {
       while (rows[j + 1]?.k === rows[i].k) j++;
       return `<tr class="phase ${rows[i].k}"><th colspan="${courts.length + 1}"><span>${kindName(rows[i].k)}　${esc(rows[i].t)}${j > i ? `〜${esc(rows[j].t)}` : ''}</span></th></tr>`;
     };
-    const table = rows.length && courts.length ? `${courts.length > 1 ? '<p class="grid-hint">← 表は横にスクロールできます →</p>' : ''}
-      <div class="scroll fit" data-keep="grid" tabindex="0" role="region" aria-label="時刻とコートの表（横にスクロールできます）"><table class="grid" style="--n:${courts.length}"><thead><tr><th>時刻</th>${courts.map(c => `<th>${esc(courtName(c))}</th>`).join('')}</tr></thead>
-        <tbody>${rows.map((r, i) => `${phase(i)}<tr><td>${edit ? `<button class="time-btn" data-act="time" data-id="${esc(r.t)}" aria-label="${esc(r.t)} の時刻を変更">${esc(r.t)}</button>` : esc(r.t)}</td>${courts.map(c => `<td>${cell(r.t, c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+    const table = rows.length && courts.length ? `<div class="scroll fit" data-keep="grid" tabindex="0" role="region" aria-label="時刻とコートの表（横にスクロールできます）"><table class="grid" style="--n:${courts.length}"><thead><tr><th>時刻</th>${courts.map(c => `<th>${esc(courtName(c))}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map((r, i) => `${phase(i)}<tr><td>${edit ? `<button class="time-btn" data-act="time" data-id="${esc(r.t)}" aria-label="${esc(r.t)} の時刻を変更">${esc(r.t)}</button>` : esc(r.t)}</td>${courts.map(c => `<td data-court="${esc(courtName(c))}">${cell(r.t, c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
       : `<p class="empty">${filtered ? 'この日は、この条件の試合がありません。' : edit ? 'この日の時刻は、まだ決まっていません。' : 'この日の試合はありません。'}</p>`;
     const rest = waiting.filter(hit), moving = edit && all.find(m => m.id === S.moving);
     // 試合を動かしているあいだ、画面の上に出しておく案内
@@ -224,7 +223,7 @@ const views = {
         <p class="sub place-note">順位別トーナメント${canEdit() ? '。試合をタップすると、得点・PK・対戦・日時・コート・審判を変更できます。' : ''}</p>
         ${playNote(b.play, b.rules)}
         ${tied && canEdit() ? '<p class="notice">予選が同順位のため、進出チームを自動で決められない枠があります。試合を開き、チームを直接選んでください。</p>' : ''}
-        <ol class="place-list">${ms.map(m => `<li><div class="place-head"><span>試合${esc(m.no)}</span><span>${esc(m.rn || '')}</span><span>${m.date ? esc(day(m.date)) + ' ' : ''}${esc(m.time || '')}${m.court ? '　' + esc(m.court) + 'コート' : ''}</span></div>${matchCard(m, R, { where: false })}</li>`).join('')}</ol>`;
+        <ol class="place-list">${ms.map(m => `<li><div class="place-head"><b>${esc(m.time || '時刻未定')}</b><span>試合${esc(m.no)}</span><span>${esc(m.rn || '')}</span><span>${m.date ? esc(day(m.date)) : ''}${m.court ? ` ${esc(courtName(m.court))}` : ''}</span></div>${matchCard(m, R, { where: false })}</li>`).join('')}</ol>`;
       }
       const tied = ms.some(m => [m.h, m.a].some(x => R.side(x).tied));
       const rounds = Array.from({ length: Math.log2(b.size) }, (_, r) => ms.filter(m => m.r === r && !m.third).sort((x, y) => x.i - y.i));

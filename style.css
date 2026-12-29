@@ -108,29 +108,7 @@ button.match:hover { border-color: var(--sky); }
 .pt b { min-width: 32px; text-align: center; font-size: 24px; font-weight: 700; line-height: 30px; border-radius: 5px; background: #2d3c5c; color: #fff; padding: 0 5px; }
 .win .pt b { background: var(--sky); }
 .pt i { font-style: normal; font-size: 16px; font-weight: 600; color: var(--sub); white-space: nowrap; }
-/* 対戦カードの見た目：トップの写真（夜のスタジアム）に合わせた紺から青の地に、右上から照明の光を入れる
-   大きさと並びは上の指定のまま。紙に印刷するときは、上の指定の白いカードになる */
-@media screen {
-  .match {
-    --ink: #ffffff; --sub: #c6daf2; --line: rgba(160, 205, 245, .5);
-    color: var(--ink); border-color: rgba(88, 160, 220, .55); box-shadow: 0 2px 6px rgba(10, 20, 48, .22);
-    background:
-      radial-gradient(75% 95% at 100% 0, rgba(120, 198, 255, .26), rgba(62, 168, 232, .13) 48%, transparent 76%),
-      linear-gradient(118deg, transparent 58%, rgba(190, 228, 255, .09) 58.4% 66%, transparent 66.4% 72%, rgba(190, 228, 255, .07) 72.4% 77%, transparent 77.4%),
-      linear-gradient(28deg, #0b1530 0%, var(--navy) 56%, #18528a 100%);
-  }
-  button.match:hover { border-color: #7ec8f8; box-shadow: 0 3px 12px rgba(22, 126, 192, .45); }
-  .match .info { color: var(--ink); } /* 光の当たる明るい側にも文字が出るので、白くする */
-  /* 勝ったチームは、行に青い光、得点に金色 */
-  .match .win { margin-inline: -6px; padding-inline: 6px; border-radius: 6px; background: linear-gradient(90deg, rgba(62, 168, 232, .46), rgba(62, 168, 232, .08) 75%, transparent); }
-  .match .pt b { background: rgba(5, 12, 30, .72); }
-  .match .pt i { color: var(--ink); }
-  .match .win .pt b { background: #dcd88e; color: var(--navy-deep); }
-  /* 紺や黒のチームの色・ロゴが、地の色に埋もれないようにする */
-  .match .kit { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .7); }
-  .match .tbd .kit { box-shadow: inset 0 0 0 1px var(--line); }
-  .match .logo { filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px rgba(255, 255, 255, .7)); }
-}
+.ct { display: none; } /* カードの中のコート名。スマホの日程の表でだけ出す */
 
 .scroll { overflow-x: auto; border-radius: 8px; }
 table { border-collapse: collapse; width: 100%; }
@@ -334,8 +312,8 @@ dialog:has(.board .logo) { --mark-small: 22px; }
 /* 順位別トーナメント */
 .place-note { margin: -4px 0 10px; }
 .place-list { list-style: none; margin: 0 0 24px; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
-.place-head { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12.5px; color: var(--sub); margin-bottom: 4px; }
-.place-head span:first-child { font-weight: 900; color: var(--ink); }
+.place-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 12.5px; color: var(--sub); margin-bottom: 4px; }
+.place-head b, .place-head b + span { font-weight: 900; color: var(--ink); }
 .place-list .match .info { display: none; }
 
 /* スマホ：順位表は横スクロールで見る。順位とチーム名は左に固定し、チーム名は1行 */
@@ -358,7 +336,7 @@ dialog:has(.board .logo) { --mark-small: 22px; }
 }
 .rank .tn { min-width: 0; }
 
-/* 日程・結果の表：時刻 × コート。コートごとに十分な幅を取り、横スクロールで見る。チーム名は1行 */
+/* 日程・結果の表：時刻 × コート。コートごとに十分な幅を取り、入りきらなければ横スクロールで見る。画面での見た目は、下の「対戦カードと時刻」 */
 .scroll.fit { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
 .grid { width: calc(60px + var(--n) * var(--cell, 276px)); min-width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
 .grid th { font-size: 14px; padding: 9px 4px; background: var(--navy); color: #fff; }
@@ -450,4 +428,89 @@ fieldset.play textarea { resize: vertical; min-height: 72px; }
   .brand .mode-switch button { padding: 0 9px; }
   .brand .logout { padding: 0; }
   .hero .brand .logout, .hero .brand .logout:hover { padding: 0 6px; }
+}
+
+/* ---------- 対戦カードと時刻（画面だけ。紙に印刷するときは、上の指定の白い表になる） ---------- */
+@media screen {
+  /* 夜のスタジアムの紺の盤面。この中に、区切り・時刻・カードをまとめて置く */
+  .scroll.fit, .place-list, .scroll:has(> .tree), .cards .match, .third .match { --ink: #ffffff; --sub: #bdd2ee; --line: #29406f; --link: #8dd3fc; --soft: #1c2f5c; }
+  .scroll.fit, .place-list, .scroll:has(> .tree) { color: var(--ink); background: linear-gradient(180deg, #101d40, #0a1329); border: 1px solid #2c4679; border-radius: 12px; }
+
+  /* カードの色 */
+  .match {
+    color: var(--ink); border-color: rgba(98, 170, 230, .5); box-shadow: 0 2px 8px rgba(0, 0, 0, .28);
+    background: radial-gradient(70% 120% at 50% 0, rgba(96, 180, 245, .3), transparent 72%), linear-gradient(180deg, #20386f, #15244c);
+  }
+  button.match:hover { border-color: #8dd3fc; box-shadow: 0 3px 14px rgba(62, 168, 232, .4); }
+  .match .info, .match .pt i { color: var(--ink); }
+  .match .pt b { background: #0a132b; }
+  .match .win .pt b { background: #e3dc8b; color: var(--navy-deep); }
+  /* 紺や黒のチームの色・ロゴが、地の色に埋もれないようにする */
+  .match .kit { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .75); }
+  .match .tbd .kit { box-shadow: inset 0 0 0 1px rgba(160, 205, 245, .55); }
+  .match .logo { filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px rgba(255, 255, 255, .7)); }
+
+  /* カードの組み方：1試合を1行にまとめる。左右にチーム、真ん中に得点。上の細い行に、コート・リーグ・審判
+     列は「印・チーム名・得点・得点・チーム名・印」。勝ち上がりの線がある表（.tree）は幅が狭いので、2チームを縦に並べたまま */
+  :is(.grid, .cards, .place-list) .match { display: grid; grid-template: auto auto auto / 20px minmax(0, 1fr) auto auto minmax(0, 1fr) 20px; column-gap: 3px; align-items: center; align-content: center; padding: 4px 7px 5px; border-radius: 8px; }
+  :is(.grid, .cards, .place-list) .match .info { grid-area: 1 / 1 / auto / 3; justify-content: flex-start; gap: 7px; margin: 0; font-size: 11px; line-height: 1.5; color: #d3e3f7; white-space: nowrap; }
+  :is(.grid, .cards, .place-list) .match .ref { grid-area: 1 / 3 / auto / 7; margin: 0; padding: 0; font-size: 11px; line-height: 1.5; color: #d3e3f7; white-space: nowrap; overflow: hidden; }
+  :is(.grid, .cards, .place-list) .ref div { display: flex; justify-content: flex-end; gap: 10px; }
+  :is(.grid, .cards, .place-list) .ref div > span { overflow: hidden; text-overflow: ellipsis; }
+  :is(.grid, .cards, .place-list) .ref b { display: inline; }
+  :is(.grid, .cards, .place-list) .ref :is(.kit, .logo) { display: none; }
+  /* 決勝トーナメントと、時刻が未定の試合は文字が多いので、審判を下の行に出す */
+  :is(.grid, .cards, .place-list) .match.ko .info, .cards .match .info { grid-column: 1 / -1; }
+  .cards .match .info { justify-content: space-between; }
+  :is(.grid, .cards, .place-list) .match.ko .ref, .cards .match .ref { grid-area: 3 / 1 / auto / -1; justify-content: center; margin-top: 1px; white-space: normal; }
+  :is(.grid, .cards, .place-list) .match.ko .ref div, .cards .match .ref div { justify-content: center; }
+  :is(.grid, .cards, .place-list) .side { display: contents; }
+  :is(.grid, .cards, .place-list) .side > * { grid-row: 2; }
+  :is(.grid, .cards, .place-list) .side > :first-child { grid-column: 1; width: 20px; height: 20px; }
+  :is(.grid, .cards, .place-list) .side > .kit { width: 15px; height: 19px; border-radius: 3px 3px 8px 8px; }
+  :is(.grid, .cards, .place-list) .side > .nm { grid-column: 2; font-size: 13.5px; font-weight: 700; line-height: 1.15; letter-spacing: -.03em; text-align: center; white-space: normal; overflow: visible; overflow-wrap: anywhere; word-break: auto-phrase; text-wrap: balance; }
+  :is(.grid, .cards, .place-list) .side.win > .nm { font-weight: 900; }
+  :is(.grid, .cards, .place-list) .side.tbd > .nm { font-weight: 500; }
+  :is(.grid, .cards, .place-list) .side > .pt { grid-column: 3; flex-direction: column-reverse; gap: 0; }
+  :is(.grid, .cards, .place-list) .side + .side > :first-child { grid-column: 6; }
+  :is(.grid, .cards, .place-list) .side + .side > .nm { grid-column: 5; }
+  :is(.grid, .cards, .place-list) .side + .side > .pt { grid-column: 4; }
+  :is(.grid, .cards, .place-list) .pt b { min-width: 27px; padding: 0 3px; font-size: 24px; line-height: 31px; }
+  :is(.grid, .cards, .place-list) .pt i { font-size: 11px; line-height: 1.1; }
+  /* まだの試合は、得点の場所に VS */
+  :is(.grid, .cards, .place-list) .side > .pt:empty { display: none; }
+  :is(.grid, .cards, .place-list) .side + .side > .pt:empty { display: block; grid-column: 3 / 5; padding: 0 9px; }
+  :is(.grid, .cards, .place-list) .side + .side > .pt:empty::before { content: "VS"; font: 700 19px/31px var(--num); letter-spacing: .04em; color: #e3dc8b; }
+
+  /* 日程の表の時刻と区切り */
+  .grid { --cell: 312px; }
+  .grid th { background: #1a2d5c; }
+  .grid td, .grid td:first-child { border-color: var(--line); }
+  .grid td:first-child { padding-top: 14px; font-size: 24px; color: #fff; background: #14234a; box-shadow: 4px 0 6px -4px rgba(0, 0, 0, .5); }
+  .grid .phase th { background: linear-gradient(90deg, #1a6cae, #1a4680 55%, #15305f); }
+  .grid .phase.b th { background: linear-gradient(90deg, #7d6e30, #554e30 55%, #333640); color: #fff; }
+  .slot-add { border-color: #4a69a8; }
+
+  /* トーナメント画面 */
+  .place-list { padding: 12px; }
+  .place-head b { font: 700 24px/1.1 var(--num); }
+  .scroll:has(> .tree) { padding: 12px 0 4px 12px; }
+}
+/* スマホ：左に時刻、右に同じ時刻の全コートの試合を縦に並べ、横に動かさずに見られるようにする */
+@media screen and (max-width: 699px) {
+  .scroll.fit, .place-list { max-width: none; margin-inline: -10px; }
+  .place-list { padding: 8px; }
+  .grid, .grid tbody, .grid td, .grid .phase, .grid .phase th { display: block; width: auto !important; }
+  .grid { width: 100% !important; }
+  .grid thead { display: none; }
+  .grid tr:not(.phase) { display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: 5px; padding: 6px 6px 1px 3px; border-top: 1px solid var(--line); }
+  .grid .phase + tr { border-top: 0; }
+  .grid td:first-child { position: static; grid-row: 1 / span 9; padding: 8px 0 0; border: 0; font-size: 20px; line-height: 1; background: none; box-shadow: none; }
+  .grid td:not(:first-child) { grid-column: 2; height: auto; margin-bottom: 5px; padding: 0; border: 0; }
+  .grid td:empty { display: none; }
+  .grid .ct { display: block; order: -1; font-weight: 700; color: #fff; }
+  .grid .time-btn { margin-top: -12px; }
+  .grid td:has(.slot-add) { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: center; font-size: 12px; color: var(--sub); }
+  .grid td:has(.slot-add)::before { content: attr(data-court); }
+  .grid .slot-add { min-height: 44px; }
 }
