@@ -108,6 +108,29 @@ button.match:hover { border-color: var(--sky); }
 .pt b { min-width: 32px; text-align: center; font-size: 24px; font-weight: 700; line-height: 30px; border-radius: 5px; background: #2d3c5c; color: #fff; padding: 0 5px; }
 .win .pt b { background: var(--sky); }
 .pt i { font-style: normal; font-size: 16px; font-weight: 600; color: var(--sub); white-space: nowrap; }
+/* 対戦カードの見た目：トップの写真（夜のスタジアム）に合わせた紺から青の地に、右上から照明の光を入れる
+   大きさと並びは上の指定のまま。紙に印刷するときは、上の指定の白いカードになる */
+@media screen {
+  .match {
+    --ink: #ffffff; --sub: #c6daf2; --line: rgba(160, 205, 245, .5);
+    color: var(--ink); border-color: rgba(88, 160, 220, .55); box-shadow: 0 2px 6px rgba(10, 20, 48, .22);
+    background:
+      radial-gradient(75% 95% at 100% 0, rgba(120, 198, 255, .26), rgba(62, 168, 232, .13) 48%, transparent 76%),
+      linear-gradient(118deg, transparent 58%, rgba(190, 228, 255, .09) 58.4% 66%, transparent 66.4% 72%, rgba(190, 228, 255, .07) 72.4% 77%, transparent 77.4%),
+      linear-gradient(28deg, #0b1530 0%, var(--navy) 56%, #18528a 100%);
+  }
+  button.match:hover { border-color: #7ec8f8; box-shadow: 0 3px 12px rgba(22, 126, 192, .45); }
+  .match .info { color: var(--ink); } /* 光の当たる明るい側にも文字が出るので、白くする */
+  /* 勝ったチームは、行に青い光、得点に金色 */
+  .match .win { margin-inline: -6px; padding-inline: 6px; border-radius: 6px; background: linear-gradient(90deg, rgba(62, 168, 232, .46), rgba(62, 168, 232, .08) 75%, transparent); }
+  .match .pt b { background: rgba(5, 12, 30, .72); }
+  .match .pt i { color: var(--ink); }
+  .match .win .pt b { background: #dcd88e; color: var(--navy-deep); }
+  /* 紺や黒のチームの色・ロゴが、地の色に埋もれないようにする */
+  .match .kit { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .7); }
+  .match .tbd .kit { box-shadow: inset 0 0 0 1px var(--line); }
+  .match .logo { filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px rgba(255, 255, 255, .7)); }
+}
 
 .scroll { overflow-x: auto; border-radius: 8px; }
 table { border-collapse: collapse; width: 100%; }
