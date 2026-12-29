@@ -1,7 +1,7 @@
 // 実行: node --test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ownLogo, clubKey, withLogos, pastTeams, mergeTeams, findLogo, addKnownLogos, isLogoId, isLogoData, trimBox } from '../js/logo.js';
+import { ownLogo, clubKey, familyKey, withLogos, pastTeams, mergeTeams, findLogo, addKnownLogos, isLogoId, isLogoData, trimBox } from '../js/logo.js';
 import { cleanCup } from '../js/logic.js';
 import { DEL } from '../js/store.js';
 
@@ -53,4 +53,17 @@ test('ロゴ：画像のまわりの余白を除く。四隅の色が違えば�
   assert.deepEqual(trimBox(image(6, 5, [0, 0, 0, 0], [[4, 2]]), 6, 5), { x: 4, y: 2, w: 1, h: 1 });
   assert.deepEqual(trimBox(image(6, 5, [255, 255, 255, 255], [[0, 0], [2, 2]]), 6, 5), { x: 0, y: 0, w: 6, h: 5 });
   assert.deepEqual(trimBox(image(3, 3, [9, 9, 9, 255], []), 3, 3), { x: 0, y: 0, w: 3, h: 3 });
+});
+
+test('自動の分け方：後ろのA・Bなどだけが違う名前は、同じとみなす', () => {
+  for (const same of [
+    ['VEGA A', 'VEGA B', 'VEGA', 'VEGA.jr', 'ＶＥＧＡ　Ｃ', 'VEGA(A)', 'VEGA Aチーム', 'VEGA-1', 'VEGA②', 'VEGA U-12', 'VEGA U11 B', 'VEGA ホワイト', 'VEGA RED', 'VEGA（白）', 'VEGA Ⅱ'],
+    ['太田南FC A', '太田南FC', '太田南FC Aチーム', '太田南FCB', '太田南FC・B'],
+    ['アビリスタA', 'アビリスタB', 'アビリスタ 1st', 'アビリスタ セカンド'],
+    ['TEAM re-F-re SC', 'TEAMリフレSC A', 'リフレSC B'],
+  ]) assert.equal(new Set(same.map(familyKey)).size, 1, JSON.stringify(same.map(n => [n, familyKey(n)])));
+  // 違うクラブは分けて考える
+  const other = ['東FC', '西FC', '東SC', '大谷北FC', '大谷南FC', '目白SC', '戸塚FCJ', '戸塚FC', 'FC A', 'FC B', 'Aチーム', 'Bチーム', 'NEOS FC', '緑FC', '中央'];
+  assert.equal(new Set(other.map(familyKey)).size, other.length);
+  assert.equal(familyKey(''), '');
 });

@@ -96,6 +96,47 @@ export function planBoard(T, rows) {
   return { patch: joinPatches(T, joinPatches(T, a.patch, b.patch), c.patch), lost: b.lost, games: c.games };
 }
 
+// 同じグループにいる、ほとんど同じ名前のチームの組の数。0 なら、きれいに分かれている
+export const clashes = (rows, family) => rows.reduce((sum, row) => {
+  const keys = row.filter(Boolean).map(family);
+  return sum + keys.filter((k, i) => keys.indexOf(k) < i).reduce((n, k, i, dup) => n + dup.slice(0, i + 1).filter(x => x === k).length, 0);
+}, 0);
+
+// 自動：チーム ids を、空きの枠へランダムに置いた rows を返す（元の rows は変えない）。もう置いてあるチームは動かさない
+//   枠が余るときは、グループのチーム数がなるべく同じになるように、上の枠から使う。足りないときは、選ばれなかったチームが残る
+//   ほとんど同じ名前（family(id) が同じ）のチームは、同じグループに入れない。グループの数より多くて分けられないときだけ、なるべく均等に入れる
+export function shuffleBoard(rows, ids, family = id => id, random = Math.random) {
+  const mix = list => { const a = [...list]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  // 使う枠。seats は、グループごとの枠の番号
+  const open = rows.map(r => r.flatMap((id, k) => id ? [] : [k])), seats = rows.map(() => []), filled = g => rows[g].filter(Boolean).length + seats[g].length;
+  for (let n = 0; n < ids.length && open.some(ks => ks.length); n++) {
+    const g = open.flatMap((ks, g) => ks.length ? [g] : []).reduce((a, b) => filled(b) < filled(a) ? b : a);
+    seats[g].push(open[g].shift());
+  }
+  const n = seats.flat().length, placed = rows.flat().filter(Boolean);
+  const attempt = () => {
+    const out = rows.map(r => [...r]), put = rows.map(() => []), picked = mix(ids).slice(0, n);
+    const size = Object.fromEntries([...picked, ...placed].map(id => [family(id), 0]));
+    for (const id of [...picked, ...placed]) size[family(id)]++;
+    // 同じ名前のチームが多いものから決める
+    for (const id of picked.sort((a, b) => size[family(b)] - size[family(a)])) {
+      const same = g => [...rows[g].filter(Boolean), ...put[g]].filter(x => family(x) === family(id)).length;
+      const free = put.flatMap((p, g) => p.length < seats[g].length ? [g] : []), least = Math.min(...free.map(same));
+      const from = free.filter(g => same(g) === least).flatMap(g => Array(seats[g].length - put[g].length).fill(g)); // 残りの枠が多いグループほど、選ばれやすくする
+      put[from[Math.floor(random() * from.length)]].push(id);
+    }
+    put.forEach((p, g) => mix(p).forEach((id, i) => { out[g][seats[g][i]] = id; }));
+    return out;
+  };
+  // きれいに分かれるまで引き直す。どうしても分けられないときは、いちばんましなものを使う
+  // floor は、どう置いてもこれより減らせない重なりの数（グループの数より多いチームを、均等に入れたとき）
+  const all = [...ids, ...placed].map(family), G = rows.length;
+  const floor = ids.length > n ? 0 : [...new Set(all)].reduce((sum, k) => { const t = all.filter(x => x === k).length, q = Math.floor(t / G), r = t % G; return sum + (q * (q - 1) / 2) * (G - r) + (q * (q + 1) / 2) * r; }, 0);
+  let best = attempt();
+  for (let i = 0; i < 300 && clashes(best, family) > floor; i++) { const next = attempt(); if (clashes(next, family) < clashes(best, family)) best = next; }
+  return best;
+}
+
 // ---------- 動かす操作 ----------
 
 const HOLD = 200; // 指で押さえてから動かせるようになるまでの時間（ミリ秒）。すぐに動かした指は、画面のスクロールになる

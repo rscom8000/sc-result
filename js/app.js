@@ -5,8 +5,8 @@ import { DEFAULT_GAP, MAX_LEAGUES, MAX_TEAMS, playMinutes, roundUp, courtNames, 
 import { BOTH, referees, refereeTeams, teamSlots, pinReferees } from './referee.js';
 import { sameTeams, planTeamDeletion } from './remove.js';
 import { nameKey, isTempName, shownName, briefName, changedNames, wireSuggest } from './suggest.js';
-import { boardOf, planBoard, wireDrag } from './board.js';
-import { ownLogo, clubKey, withLogos, pastTeams, mergeTeams, findLogo, addKnownLogos, isLogoData, readLogo, logoUrl } from './logo.js';
+import { boardOf, planBoard, shuffleBoard, clashes, wireDrag } from './board.js';
+import { ownLogo, clubKey, familyKey, withLogos, pastTeams, mergeTeams, findLogo, addKnownLogos, isLogoData, readLogo, logoUrl } from './logo.js';
 import { TEST_TOURNAMENTS, planSampleReplacement } from './testdata.js';
 import { PUBLIC_BASE_URL, POSTER_SIZES, getPosterSize, posterFilename, posterPdfFilename, printPageCss, loadImage, renderPosterCanvas, isAppleTouchDevice, buildPosterPdf } from './poster.js';
 
@@ -867,6 +867,7 @@ function boardDialog() {
   const least = L.list(T.matches).length ? groups.length : Math.min(1, groups.length); // 対戦を作った後は、グループを減らせない
   let auto = !groups.length; // はじめてグループを作るあいだは、チームを追加するたびに枠の数も合わせる
   let held = ''; // 押して選んだチームのid
+  let back = null; // 「自動」の前と後の置き方 { before, after }。後から手で変えたら、戻すボタンは出さない
   const team = id => ({ ...items[id], logo: S.T.teams[id] ? S.T.teams[id].logo : items[id].logo });
   const at = id => { for (const [i, row] of rows.entries()) if (row.includes(id)) return [i, row.indexOf(id)]; return null; };
   const waiting = () => Object.keys(items).filter(id => !at(id));
@@ -879,7 +880,8 @@ function boardDialog() {
     <h3 class="part-head"><b>2</b>グループを作る</h3>
     <label>グループ数<select id="f-leagues" name="leagues">${least ? '' : opt(0, 'まだ作らない', groups.length)}${Array.from({ length: MAX_LEAGUES }, (_, i) => i + 1).filter(n => n >= least).map(n => opt(n, `${n}グループ`, groups.length)).join('')}</select></label>
     <h3 class="part-head"><b>3</b>組み合わせを決める</h3>
-    <p class="sub">チームを押してから、枠を押して置きます。押さえたまま動かしても置けます。</p>
+    <p class="sub">チームを押してから、枠を押して置きます。押さえたまま動かしても置けます。「自動」は、ランダムに置きます。「リフレ A」と「リフレ B」のような似た名前のチームは、別のグループに分けます。</p>
+    <div class="auto"><button type="button" class="btn" id="auto-all">自動で決める</button><button type="button" class="btn" id="auto-rest">残りだけ自動</button><button type="button" class="link" id="auto-back">自動の前に戻す</button></div>
     <div class="board"><div class="top"><div class="pool" data-drop=""></div>${logoRow('held')}</div><div class="leagues"></div></div>`, '保存', () => {
     if (name.value.trim()) return `「${name.value.trim()}」は、まだ追加していません。「追加」を押すか、名前を消してください`;
     const now = boardOf(S.T);
@@ -910,6 +912,8 @@ function boardDialog() {
       <div class="size"><button type="button" data-size="${i}" data-by="-1" aria-label="${esc(g.name)}の枠を1つ減らす"${rows[i].length <= 2 ? ' disabled' : ''}>−</button><span>${rows[i].length}チーム</span><button type="button" data-size="${i}" data-by="1" aria-label="${esc(g.name)}の枠を1つ増やす"${rows[i].length >= MAX_TEAMS ? ' disabled' : ''}>＋</button></div>
       ${rows[i].map((id, k) => `<div class="place" data-drop="${i}-${k}"><b>${esc(g.letter)}${k + 1}</b>${id ? item(id) : `<button type="button" class="vacant" aria-label="${esc(g.letter)}${k + 1} 空き">空き</button>`}</div>`).join('')}</section>`).join('')
       || '<p class="sub">グループ数を選ぶと、チームを置く枠（A1・A2…）が出ます。</p>';
+    f.querySelector('#auto-rest').hidden = !(rest.length && rows.flat().some(Boolean) && rows.flat().includes(''));
+    f.querySelector('#auto-back').hidden = back?.after !== JSON.stringify(rows);
     if (focus) box.querySelector(held ? '[aria-pressed=true]' : '[data-item], .vacant')?.focus({ preventScroll: true });
     logos.draw();
   };
@@ -954,6 +958,21 @@ function boardDialog() {
   f.querySelector('#add').onclick = e => { e.preventDefault(); register(); }; // 入力欄で Enter を押したときも、ここに来る
   name.addEventListener('suggest', register); // 候補を選んだら、そのまま追加する
   name.addEventListener('input', () => { err.textContent = f.querySelector('.err').textContent = ''; if (held) { held = ''; draw(); } });
+  // 自動。all なら全チームを置き直し、そうでなければ、置いていないチームだけを空きの枠へ置く。「保存」を押すまでは決まらない
+  const shuffle = all => {
+    if (!Object.keys(items).length) return toast('先に、チームを追加してください');
+    if (!rows.length) { count.focus(); return toast('先に、グループ数を選んでください'); }
+    const family = id => familyKey(items[id].name), before = JSON.stringify(rows), next = shuffleBoard(all ? rows.map(r => r.map(() => '')) : rows, all ? Object.keys(items) : waiting(), family);
+    rows.splice(0, rows.length, ...next);
+    back = { before, after: JSON.stringify(rows) };
+    held = '';
+    draw();
+    const left = waiting().length;
+    toast(`ランダムに置きました。${left ? `枠が足りず、${left}チームが残っています` : clashes(rows, family) ? '似た名前のチームがグループの数より多いか、先に同じグループへ置いてあるため、分けきれていません' : 'よければ「保存」を押してください'}`);
+  };
+  f.querySelector('#auto-all').onclick = () => shuffle(true);
+  f.querySelector('#auto-rest').onclick = () => shuffle(false);
+  f.querySelector('#auto-back').onclick = () => { rows.splice(0, rows.length, ...JSON.parse(back.before)); back = null; held = ''; draw(); };
   count.onchange = () => {
     while (rows.length > +count.value) rows.pop();
     while (rows.length < +count.value) rows.push(['', '', '', ''].slice(0, auto ? 2 : 4));

@@ -302,6 +302,7 @@ dialog.poster-dlg { width: min(560px, calc(100vw - 24px)); }
 .size { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; border: 1px solid var(--line); border-radius: 8px; font-size: 13.5px; font-weight: 700; text-align: center; }
 .size button { min-height: 44px; border: 0; background: none; color: var(--link); font-size: 20px; font-weight: 700; cursor: pointer; }
 .size button:disabled { opacity: .35; cursor: default; }
+.auto { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
 .board { display: grid; gap: 14px; }
 .board h3 { font-size: 14px; }
 .pool { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-height: 38dvh; overflow-y: auto; padding: 10px; border: 1px dashed var(--sub); border-radius: 10px; background: var(--card); }

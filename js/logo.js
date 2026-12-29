@@ -20,6 +20,23 @@ export function clubKey(name) {
   return club.length >= 3 ? club : all;
 }
 
+// 「自動」で別のグループに分けるために、ほとんど同じ名前のチームをまとめる形。後ろの「A」「B」「Aチーム」「1」「U-12」「ホワイト」「Jr」などをなくす
+const TAIL = [/チーム$/, /(^|[^A-Za-z])team$/i, /(^|[^A-Za-z])(?:I{1,3}|IV)$/, /(^|[^A-Za-z])[A-Za-z]$/, /(FC|SC)[A-E]$/, /(^|[^A-Za-z])U-?\d{1,2}$/i, /()\d{1,2}(?:st|nd|rd|th)?$/i, /(^|[^A-Za-z])jr$/i, /ジュニア$/,
+  /(?:トップ|ファースト|セカンド|サード|ホワイト|ブルー|レッド|イエロー|ブラック|グリーン|オレンジ|ピンク|ネイビー|ゴールド|シルバー)$/, /(^|[^A-Za-z])(?:white|blue|red|yellow|black|green|orange|pink|navy|gold|silver)$/i, /\s[赤青白黄黒緑紅紺]$/];
+export function familyKey(name) {
+  if (ownLogo(name)) return 'リフレ'; // 「TEAM re-F-re SC」と「TEAMリフレSC A」も同じ
+  const trim = s => s.replace(/[\s・.\-‐_/]+$/, ''), few = s => /^(?:fc|sc|jfc|jsc)?$/.test(nameKey(s)); // few は、名前として残らないもの
+  let s = trim(String(name ?? '').normalize('NFKC').replace(/[()[\]「」『』【】<>《》≪≫"']/g, ' '));
+  for (let again = true; again;) {
+    again = false;
+    for (const tail of TAIL) {
+      const next = trim(s.replace(tail, (all, before) => typeof before === 'string' ? before : ''));
+      if (next !== s && !few(next)) { s = next; again = true; }
+    }
+  }
+  return nameKey(s) || nameKey(name);
+}
+
 // 確認済みのカップ戦のデータ T に、元のデータ raw からロゴのidを足す
 export function withLogos(T, raw) {
   for (const [id, t] of Object.entries(T?.teams || {})) if (isLogoId(raw.teams[id].logo)) t.logo = raw.teams[id].logo;

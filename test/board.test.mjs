@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../js/logic.js';
 import { planLeague } from '../js/plan.js';
-import { boardOf, arrangeTeams, applyPatch, joinPatches, planBoard } from '../js/board.js';
+import { boardOf, arrangeTeams, applyPatch, joinPatches, planBoard, shuffleBoard, clashes } from '../js/board.js';
 import { TEST_TOURNAMENTS } from '../js/testdata.js';
 
 const D = '2026-12-27';
@@ -144,4 +144,62 @@ test('変更をまとめる：親と子が重ならず、続けて行ったと�
   const p = joinPatches(T, a, b);
   assert.deepEqual(p, { 'teams.n': { name: '本' }, 'teams.b': null, 'teams.a.name': 'Z' });
   assert.deepEqual(change(T, p), applyPatch(applyPatch(T, a), b));
+});
+
+// 決まった順の乱数
+const dice = seed => () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+const empty = (...sizes) => sizes.map(n => Array(n).fill(''));
+
+test('自動：全チームが1回ずつ入り、枠が余ればグループの数をそろえ、足りなければ残る', () => {
+  const ids = n => Array.from({ length: n }, (_, i) => `t${i}`), r = dice(3);
+  for (let i = 0; i < 200; i++) {
+    const full = shuffleBoard(empty(5, 4), ids(9), undefined, r);
+    assert.deepEqual([full.map(x => x.length), full.flat().sort()], [[5, 4], ids(9)]);
+    const few = shuffleBoard(empty(4, 4, 4), ids(10), undefined, r);
+    assert.deepEqual([few.map(x => x.filter(Boolean).length), few.map(x => x.indexOf('')), few.flat().filter(Boolean).sort()], [[4, 3, 3], [-1, 3, 3], ids(10).sort()]);
+    const many = shuffleBoard(empty(3, 3), ids(8), undefined, r).flat();
+    assert.deepEqual([many.length, new Set(many).size, many.includes('')], [6, 6, false]);
+  }
+  assert.deepEqual(shuffleBoard(empty(2, 2), []), empty(2, 2));
+});
+
+test('自動：どのチームも、どの枠にも、同じくらいの割合で入る', () => {
+  const r = dice(11), n = {}, ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], N = 8000;
+  for (let i = 0; i < N; i++) shuffleBoard(empty(4, 4), ids, undefined, r).flat().forEach((id, k) => { n[id + k] = (n[id + k] || 0) + 1; });
+  assert.equal(Object.keys(n).length, 64);
+  for (const [k, v] of Object.entries(n)) assert.ok(Math.abs(v - N / 8) < N / 8 * .15, `${k} ${v}`);
+});
+
+test('自動：ほとんど同じ名前のチームは別のグループに分け、手で置いたチームは動かさない', () => {
+  const club = id => id[0], r = dice(5), ids = ['a1', 'a2', 'b1', 'b2', 'c1', 'd1', 'e1', 'f1'];
+  for (let i = 0; i < 300; i++) {
+    for (const row of shuffleBoard(empty(4, 4), ids, club, r)) assert.equal(new Set(row.map(club)).size, 4);
+    const rows = [['', 'a1', '', ''], ['c1', '', '', '']], out = shuffleBoard(rows, ids.filter(x => !['a1', 'c1'].includes(x)), club, r);
+    assert.deepEqual([out[0][1], out[1][0], out[1].includes('a2'), out.flat().sort()], ['a1', 'c1', true, ids]);
+    assert.deepEqual(rows, [['', 'a1', '', ''], ['c1', '', '', '']]);
+  }
+  // グループの数より多ければ、なるべく均等に分ける
+  for (let i = 0; i < 100; i++) assert.deepEqual(shuffleBoard(empty(4, 4), ['a1', 'a2', 'a3', 'a4', 'b1', 'c1', 'd1', 'e1'], club, r).map(x => x.filter(id => club(id) === 'a').length), [2, 2]);
+});
+
+test('自動：分けられる組み合わせがあれば、必ず分ける（全部の置き方を調べた結果と比べる）', () => {
+  const r = dice(23), family = id => id[0], pick = n => Math.floor(r() * n);
+  // 残りのチームを順に置いて、いちばん少ない重なりを探す
+  const least = (rows, ids) => {
+    if (!ids.length) return clashes(rows, family);
+    let best = Infinity;
+    for (const [g, row] of rows.entries()) {
+      const k = row.indexOf('');
+      if (k < 0) continue;
+      row[k] = ids[0]; best = Math.min(best, least(rows, ids.slice(1))); row[k] = '';
+    }
+    return best;
+  };
+  for (let i = 0; i < 150; i++) {
+    const rows = empty(...Array.from({ length: 2 + pick(2) }, () => 2 + pick(2))), total = rows.flat().length;
+    const ids = Array.from({ length: total }, (_, n) => 'abcd'[pick(4)] + n);
+    for (const row of rows) if (pick(2)) row[pick(row.length)] = ids.pop();
+    const rest = ids.slice(0, rows.flat().filter(x => !x).length), out = shuffleBoard(rows, rest, family, r);
+    assert.equal(clashes(out, family), least(rows.map(x => [...x]), rest), JSON.stringify([rows, rest]));
+  }
 });
